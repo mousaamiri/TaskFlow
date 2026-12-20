@@ -1,0 +1,80 @@
+@baseUrl = http://localhost:5025
+
+### Create project (201, body { id }, Location header)
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
+
+{
+  "name": "Migration",
+  "description": "Pilot"
+}
+
+### List projects (200) - page default 1, pageSize default 20
+GET {{baseUrl}}/api/projects
+
+### List projects with paging
+GET {{baseUrl}}/api/projects?page=1&pageSize=20
+
+### Invalid paging (400, code = paging.page_size.invalid)
+GET {{baseUrl}}/api/projects?page=1&pageSize=101
+
+### Paging overflow (400, code = paging.page.out_of_range)
+GET {{baseUrl}}/api/projects?page=2147483647&pageSize=100
+
+### Get project by id (200, DTO, ETag response header); replace id and paste ETag into If-Match below
+GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
+
+### Update project (204) - If-Match from latest GET; missing 428, stale 412
+PUT {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
+Content-Type: application/json
+If-Match: "<etag-from-get>"
+
+{
+  "name": "Migration v2",
+  "description": "Updated"
+}
+
+### Update with malformed If-Match (400, code = request.if_match.invalid)
+PUT {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
+Content-Type: application/json
+If-Match: not-base64!!
+
+{
+  "name": "Should not apply",
+  "description": null
+}
+
+### Update without If-Match (428, code = project.if_match.required)
+PUT {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
+Content-Type: application/json
+
+{
+  "name": "No header",
+  "description": null
+}
+
+### Update non-existing project (404, code = project.not_found)
+PUT {{baseUrl}}/api/projects/11111111-1111-1111-1111-111111111111
+Content-Type: application/json
+If-Match: "AAAA"
+
+{
+  "name": "Ghost",
+  "description": null
+}
+
+### Delete project (204) - If-Match from latest GET; missing 428, stale 412
+DELETE {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
+If-Match: "<etag-from-get>"
+
+### Create with blank name (400, code = project.name.empty)
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
+
+{
+  "name": "   ",
+  "description": null
+}
+
+### Get missing project (404, code = project.not_found)
+GET {{baseUrl}}/api/projects/11111111-1111-1111-1111-111111111111
