@@ -27,16 +27,16 @@ public sealed class ProjectQueries
     }
 
     public async Task<Result<PagedResult<ProjectDto>>> ListAsync(
-        int? page,
+        int? offset,
         int? pageSize,
         CancellationToken cancellationToken)
     {
-        var effectivePage = page ?? 1;
+        var effectiveOffset = offset ?? 0;
         var effectiveSize = pageSize ?? DefaultPageSize;
 
-        if (effectivePage < 1)
+        if (effectiveOffset < 0)
         {
-            return Error.Validation("paging.page.invalid", "Page must be 1 or greater.");
+            return Error.Validation("paging.offset.invalid", "Offset must be zero or greater.");
         }
 
         if (effectiveSize is < 1 or > MaxPageSize)
@@ -46,15 +46,6 @@ public sealed class ProjectQueries
                 $"Page size must be between 1 and {MaxPageSize}.");
         }
 
-        // Compute in long so a large page cannot overflow int32 before validation.
-        var offset = (long)(effectivePage - 1) * effectiveSize;
-        if (offset > int.MaxValue)
-        {
-            return Error.Validation(
-                "paging.page.out_of_range",
-                "The requested page is outside the supported range.");
-        }
-
-        return await _reader.ListAsync((int)offset, effectiveSize, cancellationToken);
+        return await _reader.ListAsync(effectiveOffset, effectiveSize, cancellationToken);
     }
 }

@@ -30,11 +30,11 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
     [ProducesResponseType(typeof(PagedResult<ProjectDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> List(
-        [FromQuery] int? page,
+        [FromQuery] int? offset,
         [FromQuery] int? pageSize,
         CancellationToken cancellationToken)
     {
-        var result = await queries.ListAsync(page, pageSize, cancellationToken);
+        var result = await queries.ListAsync(offset, pageSize, cancellationToken);
 
         return result.IsSuccess
             ? Ok(result.Value)

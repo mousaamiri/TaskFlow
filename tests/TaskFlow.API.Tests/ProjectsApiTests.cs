@@ -175,7 +175,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
     {
         using var client = CreateClient();
 
-        var response = await client.GetAsync("/api/projects?page=1&pageSize=101");
+        var response = await client.GetAsync("/api/projects?offset=0&pageSize=101");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await ReadJsonAsync(response);
@@ -183,29 +183,29 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
     }
 
     [Fact]
-    public async Task List_rejects_paging_overflow_with_400_problem()
+    public async Task List_rejects_negative_offset_with_400_problem()
     {
         using var client = CreateClient();
 
-        var response = await client.GetAsync("/api/projects?page=2147483647&pageSize=100");
+        var response = await client.GetAsync("/api/projects?offset=-1&pageSize=100");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         var problem = await ReadJsonAsync(response);
-        Assert.Equal("paging.page.out_of_range", problem.GetProperty("code").GetString());
+        Assert.Equal("paging.offset.invalid", problem.GetProperty("code").GetString());
         Assert.Equal(400, problem.GetProperty("status").GetInt32());
     }
 
     [Fact]
-    public async Task List_accepts_largest_page_whose_offset_fits_int32()
+    public async Task List_accepts_maximum_offset()
     {
         using var client = CreateClient();
 
-        var response = await client.GetAsync("/api/projects?page=21474837&pageSize=100");
+        var response = await client.GetAsync("/api/projects?offset=2147483647&pageSize=100");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var list = await ReadJsonAsync(response);
-        Assert.Equal(21_474_837, list.GetProperty("page").GetInt32());
+        Assert.Equal(int.MaxValue, list.GetProperty("offset").GetInt32());
         Assert.Empty(list.GetProperty("items").EnumerateArray());
     }
 
@@ -307,6 +307,20 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task List_skips_exactly_one_record_for_offset_one()
+    {
+        using var client = CreateClient();
+        await CreateAndReadETagAsync(client);
+        await CreateAndReadETagAsync(client);
+        var first = await ReadJsonAsync(await client.GetAsync("/api/projects?offset=0&pageSize=2"));
+        var next = await ReadJsonAsync(await client.GetAsync("/api/projects?offset=1&pageSize=2"));
+        Assert.Equal(1, next.GetProperty("offset").GetInt32());
+        Assert.Equal(first.GetProperty("totalCount").GetInt32(), next.GetProperty("totalCount").GetInt32());
+        Assert.Equal(first.GetProperty("items")[1].GetProperty("id").GetGuid(),
+            next.GetProperty("items")[0].GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task List_uses_default_page_size_of_20()
     {
         using var client = CreateClient();
@@ -315,7 +329,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var list = await ReadJsonAsync(response);
-        Assert.Equal(1, list.GetProperty("page").GetInt32());
+        Assert.Equal(0, list.GetProperty("offset").GetInt32());
+        Assert.False(list.TryGetProperty("page", out _));
         Assert.Equal(20, list.GetProperty("pageSize").GetInt32());
     }
 }

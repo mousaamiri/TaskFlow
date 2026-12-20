@@ -19,8 +19,7 @@ public class ProjectQueriesTests
         public Task<PagedResult<ProjectDto>> ListAsync(int offset, int pageSize, CancellationToken cancellationToken)
         {
             LastList = (offset, pageSize);
-            var page = (offset / pageSize) + 1;
-            return Task.FromResult(new PagedResult<ProjectDto>([], page, pageSize, 0));
+            return Task.FromResult(new PagedResult<ProjectDto>([], offset, pageSize, 0));
         }
     }
 
@@ -55,51 +54,30 @@ public class ProjectQueriesTests
     }
 
     [Theory]
-    [InlineData(1, 1, 0)]
-    [InlineData(3, 100, 200)]
-    public async Task List_accepts_boundary_values(int page, int size, int expectedOffset)
+    [InlineData(0, 1)]
+    [InlineData(1, 100)]
+    [InlineData(15, 10)]
+    [InlineData(int.MaxValue, 100)]
+    public async Task List_passes_exact_offset_to_reader(int offset, int size)
     {
-        var result = await new ProjectQueries(_reader).ListAsync(page, size, CancellationToken.None);
+        var result = await new ProjectQueries(_reader).ListAsync(offset, size, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal((expectedOffset, size), _reader.LastList);
+        Assert.Equal((offset, size), _reader.LastList);
+        Assert.Equal(offset, result.Value.Offset);
     }
 
     [Theory]
-    [InlineData(0, 10)]
+    [InlineData(int.MinValue, 10)]
     [InlineData(-1, 10)]
     [InlineData(1, 0)]
     [InlineData(1, 101)]
-    public async Task List_rejects_out_of_contract_paging_without_reading(int page, int size)
+    public async Task List_rejects_out_of_contract_paging_without_reading(int offset, int size)
     {
-        var result = await new ProjectQueries(_reader).ListAsync(page, size, CancellationToken.None);
+        var result = await new ProjectQueries(_reader).ListAsync(offset, size, CancellationToken.None);
 
         Assert.Equal(ErrorType.Validation, result.Error!.Type);
+        Assert.Equal(offset < 0 ? "paging.offset.invalid" : "paging.page_size.invalid", result.Error.Code);
         Assert.Null(_reader.LastList);
-    }
-
-    [Theory]
-    [InlineData(int.MaxValue, 20)]
-    [InlineData(int.MaxValue, 100)]
-    [InlineData(21_474_838, 100)]
-    [InlineData(107_374_184, 20)]
-    public async Task List_rejects_page_whose_offset_overflows_int32_without_reading(int page, int size)
-    {
-        var result = await new ProjectQueries(_reader).ListAsync(page, size, CancellationToken.None);
-
-        Assert.Equal(ErrorType.Validation, result.Error!.Type);
-        Assert.Equal("paging.page.out_of_range", result.Error.Code);
-        Assert.Null(_reader.LastList);
-    }
-
-    [Theory]
-    [InlineData(21_474_837, 100, 2_147_483_600)]
-    [InlineData(1_073_741_823, 2, 2_147_483_644)]
-    public async Task List_accepts_page_whose_offset_fits_int32(int page, int size, int expectedOffset)
-    {
-        var result = await new ProjectQueries(_reader).ListAsync(page, size, CancellationToken.None);
-
-        Assert.True(result.IsSuccess);
-        Assert.Equal((expectedOffset, size), _reader.LastList);
     }
 }

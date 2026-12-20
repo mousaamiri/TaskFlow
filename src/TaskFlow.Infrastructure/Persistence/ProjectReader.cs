@@ -26,8 +26,6 @@ internal sealed class ProjectReader(TaskFlowDbContext context) : IProjectReader
             .Select(p => new ProjectDto(p.Id, p.Name.Value, p.Description, p.CreatedAtUtc, p.RowVersion))
             .ToListAsync(cancellationToken);
 
-        var page = (offset / pageSize) + 1;
-
-        return new PagedResult<ProjectDto>(items, page, pageSize, total);
+        return new PagedResult<ProjectDto>(items, offset, pageSize, total);
     }
 }
