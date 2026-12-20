@@ -1,0 +1,61 @@
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
+using TaskFlow.API.Tests.Infrastructure;
+using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Behaviors;
+using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
+using TaskFlow.Application.Projects.Commands.CreateProject;
+using TaskFlow.Application.Projects.Commands.DeleteProject;
+using TaskFlow.Application.Projects.Commands.UpdateProject;
+using TaskFlow.Application.Projects.Queries.GetProjectById;
+using TaskFlow.Application.Projects.Queries.GetProjects;
+
+namespace TaskFlow.API.Tests;
+
+/// <summary>
+/// Proves the composition root really wires MediatR: the sender resolves, every use-case handler is
+/// discoverable and the unit-of-work behavior is attached to the pipeline. The HTTP integration tests
+/// cover the other half, that a request travels Controller then ISender then handler.
+/// </summary>
+public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory) : IClassFixture<TaskFlowApiFactory>
+{
+    [Fact]
+    public void Api_resolves_the_sender_and_every_use_case_handler()
+    {
+        using var scope = factory.Services.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        Assert.NotNull(provider.GetService<ISender>());
+
+        Assert.NotNull(provider.GetService<IRequestHandler<CreateProjectCommand, Result<Guid>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<UpdateProjectCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<DeleteProjectCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetProjectByIdQuery, Result<ProjectDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetProjectsQuery, Result<PagedResult<ProjectDto>>>>());
+    }
+
+    [Fact]
+    public void Api_attaches_the_unit_of_work_and_validation_behaviors_to_commands()
+    {
+        using var scope = factory.Services.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        var behaviors = provider.GetServices<IPipelineBehavior<CreateProjectCommand, Result<Guid>>>().ToArray();
+
+        Assert.Equal(2, behaviors.Length);
+        Assert.Contains(behaviors, behavior => behavior is UnitOfWorkBehavior<CreateProjectCommand, Result<Guid>>);
+        Assert.Contains(behaviors, behavior => behavior is ValidationBehavior<CreateProjectCommand, Result<Guid>>);
+    }
+
+    [Fact]
+    public void Api_registers_the_request_validators()
+    {
+        using var scope = factory.Services.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        Assert.IsType<UpdateProjectCommandValidator>(provider.GetRequiredService<IValidator<UpdateProjectCommand>>());
+        Assert.IsType<DeleteProjectCommandValidator>(provider.GetRequiredService<IValidator<DeleteProjectCommand>>());
+        Assert.IsType<GetProjectsQueryValidator>(provider.GetRequiredService<IValidator<GetProjectsQuery>>());
+    }
+}

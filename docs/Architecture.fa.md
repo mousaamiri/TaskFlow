@@ -47,6 +47,11 @@ flowchart LR
 
 فلش یعنی ProjectReference، نه جهت عبور درخواست. Domain هیچ مرجع پروژه‌ای ندارد؛ EF، HTTP، Identity و MediatR وارد آن نمی‌شوند. Application فقط به Domain وابسته است و مالک use case، DTO، interface، اعتبارسنجی و تصمیم تجاری است. Infrastructure پیاده‌ساز قراردادهاست. API فقط Application و Infrastructure را برای ترکیب DI می‌شناسد؛ Controller حق استفاده از DbContext یا UserManager ندارد. در CI فهرست referenceها و استفادهٔ ممنوع از namespaceها کنترل شود.
 
+**وضعیت پیاده‌سازی‌شدهٔ فاز ۰۲:** ساختار واقعی Application به‌جای پوشهٔ نمونهٔ `Features/` از
+`Abstractions/`، `Behaviors/`، `Common/`، `Contracts/` و `Projects/Commands|Queries` استفاده می‌کند؛ یک
+Command/Query و یک Handler برای هر Use Case، دو Behavior مشترک (`ValidationBehavior` و
+`UnitOfWorkBehavior`) و Validatorهای سطح Use Case برای قواعد Paging و الزام If-Match.
+
 - **مسئولیت واحد:** تغییر شکل پاسخ HTTP نباید موجودیت را تغییر دهد. تغییر provider نباید handler را بازنویسی کند.
 - **باز برای توسعه:** requirement یا handler تازه جای گسترش زنجیرهٔ شرط نقش‌ها در Controller را می‌گیرد.
 - **جانشینی و تفکیک رابط‌ها:** رفتار not-found، لغو و خطای همزمانی برای پیاده‌سازی‌های واقعی و تست یکسان باشد. `IProjectReader` را از `IProjectRepository` نویسنده جدا کنید؛ `IQueryable` یا entity رهگیری‌شده را به API ندهید.
@@ -106,6 +111,8 @@ erDiagram
 - Commands: `CreateProject`، `UpdateProject`، `DeleteProject`، `AssignTask`، `ChangeTaskStatus`؛ ورودی محدود به فیلدهای مجاز، نه bind مستقیم entity. نتیجه شناسه یا نتیجهٔ عملیات است.
 - Queries: `GetProjectById`، `ListProjects`، `GetMyTasks`؛ projection مستقیم به DTO، `AsNoTracking`، فیلتر دسترسی در SQL پیش از شمارش، مرتب‌سازی پایدار با کلید ثانویه Id، صفحه‌بندی پیش‌فرض ۲۰ و سقف ۱۰۰. خواندن نباید تغییر پنهانی دامنه ایجاد کند.
 - Controller، validator و Domain جای هم را نمی‌گیرند. قالب ورودی در API، قواعد use case و دسترسی در Application، invariant همیشگی در Domain، قید نهایی و کنترل رقابت در SQL. خطای قابل انتظار با نتیجهٔ نوع‌دار، خطای پیش‌بینی‌نشده با exception handler مرکزی.
+
+**یادداشت پیاده‌سازی فاز ۰۲:** Controller واسط `ISender` را تزریق می‌کند، Request را به Command/Query نگاشت می‌کند و تبدیل ETag/If-Match و نگاشت `Result` به `application/problem+json` را همان‌جا انجام می‌دهد. Request‌ها فقط مارکر `ICommand`/`IQuery` هستند؛ `ValidationBehavior` پیش از Handler قواعد Use Case را اعمال می‌کند و `UnitOfWorkBehavior` تنها مالک `SaveChangesAsync` است، درخواست نوشتن را از روی اینترفیس `ICommand`/`ICommand<TResponse>` تشخیص می‌دهد و تعارض هم‌زمانی را به نتیجهٔ ناموفق نگاشت می‌کند. ساخت نتیجهٔ ناموفق نوع‌دار در Behaviorها از کمکی داخلی `Result.Failed<TResponse>` روی همان factory پاسخ انجام می‌شود. Handlerها هیچ وابستگی به `HttpContext` و کد وضعیت ندارند؛ MediatR از assembly لایهٔ Application در composition root ثبت می‌شود. جزئیات در `docs/adr/0003-cqrs-mediatr.md`.
 
 ## ۶. قرارداد HTTP
 

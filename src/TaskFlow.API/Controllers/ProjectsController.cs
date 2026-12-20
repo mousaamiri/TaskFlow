@@ -1,16 +1,21 @@
+using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 using TaskFlow.API.Common;
 using TaskFlow.API.Contracts;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Contracts;
-using TaskFlow.Application.Projects;
+using TaskFlow.Application.Projects.Commands.CreateProject;
+using TaskFlow.Application.Projects.Commands.DeleteProject;
+using TaskFlow.Application.Projects.Commands.UpdateProject;
+using TaskFlow.Application.Projects.Queries.GetProjectById;
+using TaskFlow.Application.Projects.Queries.GetProjects;
 
 namespace TaskFlow.API.Controllers;
 
 [ApiController]
 [Route("api/projects")]
-public sealed class ProjectsController(ProjectService projects, ProjectQueries queries) : ControllerBase
+public sealed class ProjectsController(ISender sender) : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType(typeof(CreatedProjectResponse), StatusCodes.Status201Created)]
@@ -19,7 +24,9 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
         [FromBody] CreateProjectRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await projects.CreateAsync(request.Name, request.Description, cancellationToken);
+        var result = await sender.Send(
+            new CreateProjectCommand(request.Name, request.Description),
+            cancellationToken);
 
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetById), new { id = result.Value }, new CreatedProjectResponse(result.Value))
@@ -34,7 +41,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
         [FromQuery] int? pageSize,
         CancellationToken cancellationToken)
     {
-        var result = await queries.ListAsync(offset, pageSize, cancellationToken);
+        var result = await sender.Send(new GetProjectsQuery(offset, pageSize), cancellationToken);
         if (!result.IsSuccess)
         {
             return ApiProblem.FromError(result.Error!, HttpContext);
@@ -50,7 +57,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
-        var result = await queries.GetByIdAsync(id, cancellationToken);
+        var result = await sender.Send(new GetProjectByIdQuery(id), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -81,7 +88,9 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
                 HttpContext);
         }
 
-        var result = await projects.UpdateAsync(id, request.Name, request.Description, expectedVersion, cancellationToken);
+        var result = await sender.Send(
+            new UpdateProjectCommand(id, request.Name, request.Description, expectedVersion),
+            cancellationToken);
 
         return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
@@ -102,7 +111,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
                 HttpContext);
         }
 
-        var result = await projects.DeleteAsync(id, expectedVersion, cancellationToken);
+        var result = await sender.Send(new DeleteProjectCommand(id, expectedVersion), cancellationToken);
 
         return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
