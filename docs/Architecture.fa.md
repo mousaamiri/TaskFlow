@@ -1,0 +1,205 @@
+# TaskFlow توضیح معماری پروژه
+
+****پروژه TaskFlow – فاز اول****
+
+این پروژه با هدف پیاده‌سازی یک سیستم مدیریت وظایف طراحی شده است. ساختار و قابلیت‌های آن متناسب با نیازهای پروژه در نظر گرفته شده‌اند.
+
+## ۱. هدف و مرز سامانه
+
+یک API شرکتی برای پروژه، عضویت و کارهای واگذارشده می‌سازیم. پرسش کلیدی برای هر درخواست این است: «کدام حساب معتبر، با کدام قابلیت، روی کدام رکورد و در چه وضعیتی حق انجام این عملیات را دارد؟» نمایش یا پنهان‌کردن دکمه در کلاینت هیچ نقشی در پاسخ ندارد.
+
+معماری یک **مونولیت ماژولار با Clean Architecture**، یک فرایند API و یک SQL Server است. تراکنش محلی برای تغییر کار و ثبت ردپا کافی است. CQRS جداسازی مدل و مسیر خواندن از نوشتن است، نه الزام دو پایگاه داده، message broker یا Event Sourcing. هزینهٔ handler و pipeline بیشتر را در برابر آزمون‌پذیری و شفافیت هر عملیات می‌پذیریم.
+
+**دامنهٔ قطعی:** تمام انتخاب‌های اختیاری بریف نیز اجرا می‌شوند: CQRS و MediatR، مجوز استثنایی UserPermission، پیاده‌سازی واقعی 2FA، Docker، رویداد دامنه برای رخدادهای معنادار و دموهای هر مرحله. این تصمیم ترتیب آموزش را عوض نمی‌کند.
+
+## ۲. ساختار و وابستگی
+
+```text
+TaskFlow/
+  TaskFlow.sln
+  .editorconfig
+  global.json
+  Directory.Build.props
+  Directory.Packages.props
+  README.md
+  docs/                       Architecture.fa.md, adr/, diagrams/
+  src/
+    TaskFlow.Domain/          Projects/, Tasks/, Common/, Events/
+    TaskFlow.Application/     Abstractions/, Behaviors/, Features/, Contracts/
+    TaskFlow.Infrastructure/  Persistence/, Identity/, Security/, Mail/
+    TaskFlow.API/             Controllers/, Authorization/, Middleware/, Program.cs
+  tests/
+    TaskFlow.Domain.Tests/
+    TaskFlow.Application.Tests/
+    TaskFlow.API.Tests/
+```
+
+در Solution Explorer، پوشهٔ مجازی `Solution Items` چهار فایل ریشه را نمایش می‌دهد. آن‌ها را به زیرپوشهٔ فیزیکی منتقل نکنید: SDK از مسیر اجرای فرمان و MSBuild و NuGet از مسیر پروژه به بالا جست‌وجو می‌کنند. پوشهٔ هم‌سطح `src` والد پروژه‌ها نیست. تنظیمات از ریشه اجرا و در CI نیز از همان مسیر خوانده شوند.
+
+```mermaid
+flowchart LR
+ API[TaskFlow.API] --> App[TaskFlow.Application]
+ API --> Infra[TaskFlow.Infrastructure]
+ Infra --> App
+ Infra --> Domain[TaskFlow.Domain]
+ App --> Domain
+```
+
+فلش یعنی ProjectReference، نه جهت عبور درخواست. Domain هیچ مرجع پروژه‌ای ندارد؛ EF، HTTP، Identity و MediatR وارد آن نمی‌شوند. Application فقط به Domain وابسته است و مالک use case، DTO، interface، اعتبارسنجی و تصمیم تجاری است. Infrastructure پیاده‌ساز قراردادهاست. API فقط Application و Infrastructure را برای ترکیب DI می‌شناسد؛ Controller حق استفاده از DbContext یا UserManager ندارد. در CI فهرست referenceها و استفادهٔ ممنوع از namespaceها کنترل شود.
+
+- **مسئولیت واحد:** تغییر شکل پاسخ HTTP نباید موجودیت را تغییر دهد. تغییر provider نباید handler را بازنویسی کند.
+- **باز برای توسعه:** requirement یا handler تازه جای گسترش زنجیرهٔ شرط نقش‌ها در Controller را می‌گیرد.
+- **جانشینی و تفکیک رابط‌ها:** رفتار not-found، لغو و خطای همزمانی برای پیاده‌سازی‌های واقعی و تست یکسان باشد. `IProjectReader` را از `IProjectRepository` نویسنده جدا کنید؛ `IQueryable` یا entity رهگیری‌شده را به API ندهید.
+- **وارونگی وابستگی:** Application قراردادهای `ICurrentUser`، `IUnitOfWork`، `IPermissionService` و `IResourceAccess` را تعریف می‌کند. زمان با `TimeProvider` تزریق می‌شود. lifetime مربوط به DbContext و مصرف‌کنندگان آن scoped است. singleton نباید scoped را نگه دارد.
+
+## ۳. محیط ساخت و نسخه‌ها
+
+.NET SDK پایه `10.0.405` با latestPatch در همان feature band، هدف `net10.0`، زبان C# 14، nullable و تحلیل‌گرهای فعال. `.editorconfig` قالب‌بندی؛ `Directory.Build.props` تنظیمات کامپایل؛ `Directory.Packages.props` تنها منبع نسخهٔ PackageReferenceهاست. نسخه‌های اولیه فهرست انتخابی‌اند؛ تعریف PackageVersion به معنی نصب نیست. فقط در فاز مصرف reference اضافه شود. SDK و runtime یک شماره‌گذاری ندارند. نسخه‌های resolve‌شده، SQL Server، ابزار EF و نسخهٔ Docker را در README ثبت کنید. سازگاری، مجوز تجاری MediatR و advisories در restore واقعی بررسی شوند. کلید مجوز نیز secret است.
+
+هنگام ایجاد پروژه‌ها از قالب‌های `classlib`، `webapi --use-controllers` و `xunit` با `--no-restore` استفاده کنید. نسخه‌های داخل csproj تولیدشده را پیش از restore به مدیریت مرکزی منتقل، موارد تکراری و نمونه‌های قالب را حذف و پروژه‌ها را به همین `.sln` اضافه کنید. `Design` و test runner خصوصی باشند. برای CI تکرارپذیر، پس از restore موفق lock fileها را ثبت و در CI از locked mode استفاده کنید. بسته‌های Identity، JWT و MediatR را به‌خاطر وجود در props زودتر وارد نکنید.
+
+## ۴. مدل دادهٔ هدف
+
+```mermaid
+erDiagram
+    AspNetUsers ||--o| UserProfile : has
+    AspNetUsers ||--o{ AspNetUserRoles : receives
+    AspNetRoles ||--o{ AspNetUserRoles : assigned
+    AspNetUsers ||--o{ AspNetUserClaims : carries
+    AspNetRoles ||--o{ AspNetRoleClaims : carries
+    AspNetRoles ||--o{ RolePermission : grants
+    Permission ||--o{ RolePermission : mapped
+    AspNetUsers ||--o{ UserPermission : exception
+    Permission ||--o{ UserPermission : permits
+    AspNetUsers ||--o{ ProjectMember : joins
+    Project ||--o{ ProjectMember : contains
+    Project ||--o{ TaskItem : owns
+    ProjectMember o|--o{ TaskItem : assigned
+    AspNetUsers ||--o{ RefreshToken : opens
+    AspNetUsers o|--o{ AuditLog : acts
+```
+
+این ERD منطقی است. جدول‌های استاندارد login، token و claim را خود Identity مدیریت می‌کند. فاز ۱ فقط Project دارد. از فاز ۳، `ApplicationUser` و نقش‌ها با کلید Guid در Infrastructure و یک `IdentityDbContext` شامل DbSetهای کسب‌وکار قرار می‌گیرند. تغییر base class نباید Project یا دادهٔ آن را از نو ایجاد کند. در Domain فقط شناسهٔ کاربر نگهداری می‌شود.
+
+| مدل | داده و قید اصلی | تصمیم چرخهٔ عمر |
+|---|---|---|
+| Project | Id، Name پس از trim بین ۱ و ۱۵۰، Description اختیاری تا ۲۰۰۰، CreatedAtUtc از سرور، RowVersion | زمان ایجاد تغییرناپذیر؛ حذف پروژهٔ دارای وابسته با 409 |
+| UserProfile | UserId یکتای FK، DisplayName، Department | وضعیت فعال بودن از حساب خوانده شود؛ پروفایل منبع مجوز نیست |
+| ProjectMember | کلید مرکب ProjectId و UserId، نوع مسئولیت محلی، IsActive، JoinedAtUtc | سازنده در همان تراکنش مدیر محلی می‌شود؛ خروج آخرین مدیر بدون جانشین ممنوع |
+| TaskItem | Id، ProjectId، Title، Description، Status، AssigneeId اختیاری، CreatedBy، DueAtUtc، RowVersion | FK مرکب پروژه و مسئول به عضویت؛ فعال بودن عضو در use case کنترل شود |
+| Permission | Id، Code یکتای پایدار مثل Tasks.Update، Description | کد ناشناخته هرگز مجاز نیست |
+| RolePermission | RoleId و PermissionId کلید مرکب | رابطهٔ صریح مرجع مجوز نقش است |
+| UserPermission | UserId، PermissionId، GrantedBy، Reason، ExpiresAtUtc، RevokedAtUtc | اعطای موقت مثبت با دلیل و انقضای الزامی؛ یک اعطای لغونشده برای هر زوج؛ قبل از تمدید قبلی بسته شود |
+| RefreshToken | Id، UserId، FamilyId، TokenHash یکتا، CreatedAt، ExpiresAt، RevokedAt، ReplacedById، ConcurrencyStamp | یک‌بارمصرف، حفظ زنجیره تا پایان پنجرهٔ تشخیص استفادهٔ مجدد |
+| AuditLog | Id، ActorId اختیاری، Action، ResourceType/Id، Outcome، OccurredAtUtc، TraceId | فقط افزودنی، دسترسی محدود، سیاست نگهداری و پاک‌سازی مصوب |
+
+همهٔ زمان‌ها UTC با `DateTimeOffset`، کلیدها سمت سرور، قیود و طول‌ها در Fluent API همسو با Domain. وضعیت کار `Todo → InProgress → Done`؛ بازگشایی توسط مدیر یا سرپرست مجاز با دلیل. تغییر مسئول فقط به عضو فعال همان پروژه؛ قبل از غیرفعال‌کردن عضو، کارهای باز را منتقل یا بدون مسئول کنید. از حذف آبشاری تاریخچه بپرهیزید. ایندکس‌های `(UserId, IsActive, ProjectId)` برای عضویت، `(ProjectId, AssigneeId, Status)` برای کارها، `(FamilyId, RevokedAt)` برای نشست و `(ResourceType, ResourceId, OccurredAtUtc)` برای audit بررسی شوند.
+
+`ProjectName` یک value object است؛ وضعیت نامعتبر نسازید. `TaskAssigned` و `TaskCompleted` رویدادهای سادهٔ Domain هستند. Application واکنش درون‌تراکنشی مانند ثبت سابقه را هماهنگ می‌کند؛ برای اعلان بیرونی، پیام outbox را در همان تراکنش ذخیره و با مصرف‌کنندهٔ idempotent پس از commit ارسال کنید. شکست ارسال ایمیل نباید نتیجهٔ تراکنش موفق را به شکست کاذب تبدیل کند.
+
+## ۵. مسیر درخواست و CQRS
+
+**مثال فاز اول:** درخواست `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` وارد middleware خطا و شناسهٔ رهگیری می‌شود. مدل HTTP فقط name و description را می‌پذیرد. Controller آن را به ورودی use case می‌نگارد. Application ورودی را بررسی و زمان و شناسه را تأمین می‌کند؛ Domain فاصله‌های ابتدا و انتها و قواعد نام را اعمال می‌کند. پیاده‌سازی `IProjectRepository` در Infrastructure با EF موجودیت را اضافه می‌کند؛ `IUnitOfWork` یک‌بار ذخیره می‌کند. خروجی شناسه به API برمی‌گردد؛ API با `201` و Location پاسخ می‌دهد. اگر نام خالی باشد پیش از SQL با 400 خاتمه می‌یابد. در این فاز کاربر یا JWT فرضی نسازید. دسترسی فقط در محیط توسعهٔ ایزوله باشد.
+
+**از فاز دوم:** همان قرارداد HTTP، ولی Controller فقط `ISender.Send` را با CancellationToken صدا می‌زند. نمونهٔ مسیر `Features/Projects/Create/{CreateProjectCommand,Handler,Validator,Result}.cs` است. ثبت MediatR از assembly لایهٔ Application در composition root انجام می‌شود. رفتارهای مشترک از بیرون به داخل: رهگیری پاک‌سازی‌شده، اعتبارسنجی، مجوز کلی در فاز امنیت، تراکنش فقط برای command، handler و کنترل رکورد پیش از تغییر. منبع را در همان واحد کار بارگذاری کنید؛ هنگام رقابت با تغییر عضویت، دسترسی را نزدیک نوشتن با قید یا isolation مناسب بازبینی کنید. یک مالک برای SaveChanges و commit تعیین کنید؛ handler و pipeline هر دو ذخیره نکنند.
+
+- Commands: `CreateProject`، `UpdateProject`، `DeleteProject`، `AssignTask`، `ChangeTaskStatus`؛ ورودی محدود به فیلدهای مجاز، نه bind مستقیم entity. نتیجه شناسه یا نتیجهٔ عملیات است.
+- Queries: `GetProjectById`، `ListProjects`، `GetMyTasks`؛ projection مستقیم به DTO، `AsNoTracking`، فیلتر دسترسی در SQL پیش از شمارش، مرتب‌سازی پایدار با کلید ثانویه Id، صفحه‌بندی پیش‌فرض ۲۰ و سقف ۱۰۰. خواندن نباید تغییر پنهانی دامنه ایجاد کند.
+- Controller، validator و Domain جای هم را نمی‌گیرند. قالب ورودی در API، قواعد use case و دسترسی در Application، invariant همیشگی در Domain، قید نهایی و کنترل رقابت در SQL. خطای قابل انتظار با نتیجهٔ نوع‌دار، خطای پیش‌بینی‌نشده با exception handler مرکزی.
+
+## ۶. قرارداد HTTP
+
+| روش و مسیر فاز ۱ | موفقیت | شکست نمونه |
+|---|---|---|
+| POST /api/projects | 201، `{id}` و Location | نام نامعتبر 400 |
+| GET /api/projects | 200، `items`، `offset` (پیش‌فرض ۰)، `pageSize` (پیش‌فرض ۲۰)، `totalCount` | offset منفی یا pageSize خارج از ۱ تا ۱۰۰: 400 |
+| GET /api/projects/{id} | 200، `ProjectResponse` و هدر `ETag`؛ در هیچ پاسخ عمومی `rowVersion` وجود ندارد | نبود 404 |
+| PUT /api/projects/{id} | 204، جایگزینی فیلدهای قابل ویرایش | نبود 404؛ نسخهٔ کهنه 412 |
+| DELETE /api/projects/{id} | 204 | نبود 404؛ وابستگی 409 |
+
+برای PUT و DELETE مقدار `If-Match` از ETag آخرین GET لازم است؛ نبود آن 428. نسخه بر پایهٔ rowversion است؛ اعتبارسنجی آن جای مجوز را نمی‌گیرد. در دمو پس از PUT دوباره GET کنید. خطاها `application/problem+json` با status، title، code پایدار، traceId و در صورت نیاز errors فیلدی؛ بدون stack trace، SQL یا دادهٔ حساس. 401 هویت غایب یا نامعتبر، 403 هویت معتبر فاقد دسترسی، 404 رکورد ناموجود، 429 محدودیت نرخ، 500 پیام عمومی. در OpenAPI نوع ورودی، نمونهٔ بی‌خطر، headerها و همهٔ پاسخ‌ها را مستند کنید. Swagger UI فقط توسعه یا پشت مجوز مشخص.
+
+مسیرهای بعدی: زیر `/api/auth` ثبت‌نام، تأیید ایمیل، ورود، challenge مرحلهٔ دوم، فراموشی و بازنشانی رمز، refresh و logout؛ `/api/me` برای claims مجاز؛ `/api/admin` برای نقش، مجوز و چرخهٔ حساب؛ `/api/projects/{projectId}/members` و `/api/projects/{projectId}/tasks/{taskId}` برای منابع. شناسهٔ task باید واقعاً زیرمجموعهٔ project داخل مسیر باشد. تخصیص، تغییر وضعیت و تغییر نقش endpoint و DTO جدا دارند.
+
+## ۷. مدل امنیت و تصمیم دسترسی
+
+Authentication اعتبار هویت را اثبات می‌کند؛ claim گزاره‌ای از صادرکننده است، role مجموعهٔ مسئولیت، permission توانایی انجام عملیات، policy ترکیب requirementها و resource همان رکوردی است که تصمیم دربارهٔ آن گرفته می‌شود. داشتن `Tasks.Update` به‌تنهایی مجوز تغییر همهٔ کارها نیست.
+
+| نقش | مجوز پایهٔ پیشنهادی | مرز |
+|---|---|---|
+| SuperAdmin | مدیریت سراسری، نقش ممتاز و استثناها | دسترسی سراسری فقط با policy صریح، 2FA و audit؛ محافظت از آخرین حساب ممتاز |
+| Admin | Users.Manage و Roles.Assign برای نقش عادی، نگاشت مجوزهای مجاز | بدون ارتقای خود یا اعطای دسترسی ممتاز؛ بدون دسترسی خودکار به کارها |
+| ProjectManager | Projects.Create/Read/Update/Delete، Members.Manage، Tasks.Create/Read/Assign/Update | به جز ایجاد، فقط پروژه‌ای که در آن مدیر فعال است |
+| TeamLeader | Projects.Read، Tasks.Read/Create/Assign/Update | فقط پروژهٔ تحت سرپرستی فعال، بدون مدیریت نقش سراسری |
+| Employee | Projects.Read، Tasks.Read، Tasks.Update | فقط پروژهٔ عضو و کار محول‌شده به خودش؛ تغییر فقط وضعیت مجاز |
+| Viewer | Projects.Read و Tasks.Read | فقط خواندن در پروژه‌های عضو؛ بدون نوشتن |
+
+نقش‌های Identity سراسری‌اند؛ مسئولیت محلی عضویت سقف دسترسی به آن پروژه است. نقش Viewer در عضویت محلی حتی با مجوز مستقیم حق نوشتن ندارد. در ترکیب نقش‌های سراسری، اجتماع مجوزها اعمال می‌شود؛ Viewer سراسری مجوز نوشتن اضافه نمی‌کند. ثبت‌نام عمومی هیچ نقش ممتاز یا عضویتی نمی‌گیرد. seed نقش‌ها و کدها idempotent است؛ حساب اولیه با bootstrap کنترل‌شده و بدون رمز ثابت ایجاد می‌شود.
+
+**الگوریتم نهایی:** ابتدا JWT و حساب فعال و نسخهٔ امنیتی جاری را بررسی کنید. سپس مجوزهای RolePermission نقش‌های جاری را با UserPermission منقضی‌نشده و لغونشده ترکیب کنید. سطح مدیریتی ممتاز را از مسیر استثنا ندهید. اگر قابلیت وجود ندارد، رد کنید. سپس scope محلی، عضویت، مالکیت، فیلدهای قابل تغییر و وضعیت را اعمال کنید. استثنای سراسری فقط در policy تعریف‌شده است. هر حالت تعریف‌نشده رد می‌شود. فهرست، شمارش و جزئیات همگی همین دامنهٔ دید را دارند.
+
+`IAuthorizationPolicyProvider` نام‌هایی مانند `Permission:Tasks.Update` را به requirement معتبر تبدیل می‌کند؛ policyهای عادی را به provider پیش‌فرض می‌سپارد. کد ناشناخته fail closed است. handlerهای ASP.NET در API قرار دارند و از سرویس تصمیم Application استفاده می‌کنند. برای رکورد، پس از load، آداپتور `IResourceAccess` در لایهٔ بیرونی با `IAuthorizationService.AuthorizeAsync` و resource واقعی تصمیم می‌گیرد. ورودی غیروب نیز باید همین قید را رعایت کند. سیاست پیش‌فرض در فاز امنیت authenticated است؛ anonymous فقط برای مسیرهای عمومی مشخص. ترتیب pipeline: خطای مرکزی، HTTPS، routing، CORS محدود، authentication، کنترل نرخ وابسته به هویت، authorization، endpoint. برای ورود عمومی نیز محدودیت مستقل لازم است.
+
+**نمونه:** کارمند الف عضو پروژه است و `Tasks.Update` دارد. اگر کار به ب تعلق دارد، خروجی 403 و داده بدون تغییر است. اگر کار به الف تعلق دارد، فقط گذار مجاز وضعیت پذیرفته می‌شود. userId ارسالی درخواست، هویت اقدام‌کننده نیست؛ شناسه از `sub` معتبر استخراج می‌شود.
+
+## ۸. حساب، توکن و نشست
+
+1. **Identity:** UserManager، RoleManager و SignInManager مسئول حساب و اعتبارسنجی‌اند. هش اختصاصی ممنوع. رمز قوی، lockout محدود، تأیید ایمیل، token provider استاندارد و بازنشانی با لینک محدود به زمان. پاسخ بازیابی برای ایمیل موجود و ناموجود یکسان باشد. Data Protection keys به‌صورت محافظت‌شده و پایدار میان replicaها مشترک باشند.
+2. **ورود:** بعد از اعتبارسنجی رمز، فعال بودن، تأیید ایمیل و در صورت فعال بودن 2FA، نقش‌ها و claimها از منبع معتبر بارگذاری می‌شوند. تا تکمیل challenge کوتاه‌عمر، access یا refresh صادر نشود. TOTP با Identity، تأیید راه‌اندازی، کدهای بازیابی یک‌بارمصرف و فرایند بازیابی ممیزی‌شده؛ برای مدیران اجباری.
+3. **JWT:** header نوع الگوریتم و kid، payload شامل `sub`، `jti`، `iss`، `aud`، `iat`، `exp`، نقش‌ها و نسخهٔ دسترسی؛ signature تضمین اصالت است نه محرمانگی. claims کاربر، نقش و claim سفارشی با allowlist و حذف تکرار درج شوند. اطلاعات شخصی حساس، security stamp خام و secrets ممنوع. الگوریتم ثابت مجاز، کلید معتبر، امضا، issuer، audience، lifetime و skew محدود بررسی شوند. `MapInboundClaims` و نام role claim را صریح تنظیم کنید. کلید امضای خصوصی در vault؛ چرخش با نگهداری کلید عمومی قبلی تا پایان عمر توکن‌های معتبر.
+4. **تازگی:** access پیشنهادی ۱۰ دقیقه. هنگام تغییر عضویت، نقش، grant، غیرفعال‌سازی یا reset، نسخهٔ دسترسی کاربران متأثر را تغییر دهید و cache مرتبط را باطل کنید. نسخه و وضعیت حساب در هر درخواست با منبع جاری تطبیق داده شود؛ تغییر security stamp به‌تنهایی JWT را باطل نمی‌کند. انقضای grant حین اعتبار JWT نیز سمت سرور بررسی شود.
+5. **Refresh:** مقدار تصادفی رمزنگاری‌شده حداقل ۳۲ بایت، ذخیرهٔ فقط digest، انقضای مطلق خانواده مثلاً ۱۴ روز. در تراکنش اتمیک فقط یک درخواست می‌تواند توکن فعال را مصرف و جانشین ثبت کند. استفادهٔ دوباره از توکن مصرف‌شده: ابطال خانواده، ثبت رویداد و الزام ورود مجدد. ابطال باید پیش از بازگشت خطا commit شود. کلاینت refresh همزمان را سری کند. logout نشست را باطل کند؛ برای خروج فوری شناسهٔ نشست access نیز بررسی شود. خروج از همهٔ دستگاه‌ها و reset شامل revocation همهٔ خانواده‌ها باشد.
+6. **انتقال:** TLS اجباری؛ برای مرورگر refresh در cookie با HttpOnly، Secure، SameSite متناسب و محدودیت Path؛ کنترل CSRF روی عملیات cookie‌محور، CORS فقط origin مجاز. access با Bearer و بدون ثبت در URL. رمز، token، cookie، کلید، کد 2FA و header حساس در لاگ، trace، تصویر دمو یا فایل نمونه وارد نشوند.
+
+## ۹. برنامهٔ اجرا و پذیرش
+
+هر مرحله باید با نمایش قابلیت، مرور کد، توضیح تصمیم و نمایش حداقل یک شکست کنترل‌شده تمام شود. تست هم‌زمان با توسعه آغاز می‌شود، نه در فاز ۱۱.
+
+| فاز | خروجی قابل نمایش | شاهد منفی |
+|---|---|---|
+| ۰۱ | چهار پروژه، سه پروژهٔ تست، DI، SQL، migration، CRUD، OpenAPI، logging و خطای مرکزی | نام سفید 400 و نبود 404؛ بدون Identity/JWT |
+| ۰۲ | انتقال پنج use case به CQRS/MediatR، DTO، validator و pipeline | ورودی نامعتبر handler نویسنده را اجرا نمی‌کند |
+| ۰۳ | Identity، ثبت‌نام، ورود، تأیید ایمیل، reset و lockout | حساب قفل‌شده وارد نمی‌شود |
+| ۰۴ | صدور و اعتبارسنجی Bearer و تشریح اجزای JWT | issuer اشتباه یا انقضا 401 |
+| ۰۵ | user/role/custom claims و مقایسه با ClaimsPrincipal در me | نبود sub معتبر 401 |
+| ۰۶ | شش نقش، نگاشت permission، grant موقت، کنترل مدیریت | ارتقای خود یا grant منقضی رد می‌شود |
+| ۰۷ | policy پویا، عضویت و مالکیت، API کار و عضو | دسترسی بین پروژه‌ها و تغییر کار دیگری رد می‌شود |
+| ۰۸ | مسیر کامل ورود تا تصمیم رکورد، تست تغییر نقش | JWT قدیمی پس از لغو دسترسی پذیرفته نمی‌شود |
+| ۰۹ | چرخش نشست، logout، ابطال و تشخیص reuse | مصرف مجدد و رقابت دو refresh |
+| ۱۰ | TOTP، بازیابی، stamp، audit و deactivation | حساب غیرفعال حتی با نشست قبلی رد می‌شود |
+| ۱۱ | ماتریس خودکار نقش × عملیات × رابطهٔ کاربر با رکورد | آزمون عدم نشت فهرست و تغییر نکردن DB در رد دسترسی |
+| ۱۲ | Docker، CI، راهنمای عملیات، rollout و دموی نهایی | پیکربندی ناقص startup را متوقف می‌کند |
+
+**تحویل دقیق فاز ۱:** آدرس repository و تاریخچهٔ معنادار، README قابل اجرای clean checkout، نمودار وابستگی و ERD اولیه، تصویر Swagger و مجموعهٔ درخواست‌های پاک‌سازی‌شده، نتیجهٔ تست‌ها و توضیح یک‌صفحه‌ای مسیر درخواست و وابستگی‌ها. اجرای واقعی ایجاد، دریافت، فهرست، ویرایش و حذف روی schema ساخته‌شده با migration ضروری است.
+
+## ۱۰. راهنمای عملیات و کیفیت
+
+دستورهای زیر برای **پس از ایجاد پروژه‌ها و manifest ابزار EF** هستند. connection string با کلید `ConnectionStrings:TaskFlow` در User Secrets پروژهٔ API یا `ConnectionStrings__TaskFlow` محیط تأمین شود. برای CI از secret store استفاده کنید. `appsettings` فقط مقادیر عمومی داشته باشد.
+
+```sh
+dotnet --version
+dotnet tool restore
+dotnet restore TaskFlow.sln
+dotnet build TaskFlow.sln -c Release --no-restore
+dotnet ef migrations add InitialProjects --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API --output-dir Persistence/Migrations
+dotnet ef database update --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API
+dotnet test TaskFlow.sln -c Release --no-build
+dotnet run --project src/TaskFlow.API
+```
+
+فرمان `migrations add` فقط هنگام تألیف تغییر schema اجرا می‌شود، نه در هر checkout. بعد از تولید migration و پیش از تست `--no-build` دوباره Release را build کنید. migrationها و snapshot جزو محصول‌اند. از EnsureCreated به جای migration استفاده نکنید. در انتشار، SQL idempotent را بازبینی، روی نسخهٔ مشابه تمرین و با دسترسی مجزای استقرار اعمال کنید. startup سرویس نباید همزمان از چند replica پایگاه تولید را تغییر دهد. قبل از تغییر مخرب backup و آزمون بازیابی؛ برای تغییر ناسازگار ابتدا ستون تازه، انتقال داده و در انتشار بعدی حذف قدیمی. rollback برنامه فقط با schema سازگار انجام شود.
+
+### راهبرد آزمون
+
+- Domain.Tests: نام خالی، مرز ۱۵۰ و ۱۵۱، مقداردهی زمان، گذار وضعیت و رویداد. مستقل از DB و HTTP.
+- Application.Tests: handler، رفتار validation، مجوز، عدم ذخیره در شکست، ساعت کنترل‌شده و propagation لغو. برای ترکیب نقش و عضویت از Theory استفاده شود.
+- API.Tests: `WebApplicationFactory` و SQL Server مجزا با migration واقعی، دادهٔ مستقل برای تست‌ها و پاک‌سازی ایمن. EF InMemory شاهد درستی FK یا rowversion نیست. جریان امنیت نهایی با JWT امضاشدهٔ تست و validation واقعی اجرا شود؛ bypass عمومی پذیرفته نیست.
+- حداقل سناریوی یکپارچه: ساخت پروژه، GET با Location، دریافت ETag، PUT، رد نسخهٔ کهنه، GET مجدد، DELETE، تأیید 404. در فازهای امنیت همین آزمون برای مدیر مجاز، عضو غیرمجاز و درخواست ناشناس تکرار شود. نتیجه فقط status نیست؛ DB، audit و عدم افشای اطلاعات را هم کنترل کنید.
+
+### Git Flow و انتشار
+
+`feature/*` از develop و به develop؛ `release/*` از develop به main و بازگردانی به develop؛ `hotfix/*` از main به main و همگام‌سازی با develop و release فعال. تگ SemVer روی main، PR اجباری، CI سبز، ممنوعیت push مستقیم به شاخهٔ محافظت‌شده. CI شامل restore قفل‌شده، build Release، format، آزمون معماری، unit و integration، بررسی dependency و secret، اعتبار migration و ساخت image است. هر تغییر قرارداد باید OpenAPI، تست و README را همراه داشته باشد.
+
+Dockerfile چندمرحله‌ای با SDK برای publish و ASP.NET runtime برای اجرای non-root؛ نسخهٔ image کنترل‌شده، `.dockerignore` محدودکنندهٔ context، بدون کپی اسرار یا فایل محلی. Compose توسعه شامل API، SQL Server با volume پایدار، health check و اجرای کنترل‌شدهٔ migration است. نام میزبان SQL داخل شبکه نام سرویس است نه localhost. readiness به اتصال DB وابسته است؛ liveness فقط زنده بودن فرایند را نشان می‌دهد. پاسخ health عمومی جزئیات داخلی ندهد.
+
+لاگ ساخت‌یافته با traceId، route template، status و duration؛ شاخص‌های latency، خطای 5xx، شکست ورود، lockout، رد دسترسی و reuse پایش شوند. audit با لاگ تشخیصی متفاوت است: رخدادهای حساس موفق همراه تغییر ذخیره شوند و رخدادهای ردشده بدون اتکا به تراکنش rollback‌شده ثبت شوند. پس از انتشار smoke test، بررسی نرخ خطا و در صورت نقض معیارهای مصوب بازگشت به نسخهٔ سازگار انجام شود.
