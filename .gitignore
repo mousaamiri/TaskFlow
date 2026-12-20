@@ -4,6 +4,9 @@
 # Visual Studio local state
 .vs/
 
+# JetBrains Rider local state
+.idea/
+
 # .NET build output
 **/bin/
 **/obj/
@@ -22,3 +25,4 @@
 # Internship brief PDFs (local reference only, not part of the repository)
 /docs/TaskFlow Internship Project Brief.en.pdf
 /docs/TaskFlow Internship Project Brief.fa.pdf
+/docs/TaskFlow Internship Project Brief.pdf

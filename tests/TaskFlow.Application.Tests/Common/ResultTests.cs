@@ -30,4 +30,22 @@ public class ResultTests
         Assert.True(Result.Success().IsSuccess);
         Assert.False(Result.Failure(Error.Conflict("c", "m")).IsSuccess);
     }
+
+    /// <summary>
+    /// The pipeline behaviors build a failure from the response type alone, so both response shapes
+    /// must keep exposing a static <c>Failure(Error)</c> with the same name and signature.
+    /// </summary>
+    [Fact]
+    public void Failure_is_exposed_by_both_response_shapes()
+    {
+        var error = Error.PreconditionFailed("project.version_mismatch", "The project was modified.");
+
+        var outcome = Result.Failure(error);
+        var typed = Result<int>.Failure(error);
+
+        Assert.False(outcome.IsSuccess);
+        Assert.Equal(error, outcome.Error);
+        Assert.False(typed.IsSuccess);
+        Assert.Equal(error, typed.Error);
+    }
 }
