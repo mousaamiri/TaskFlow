@@ -62,3 +62,4 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 - [نمودار وابستگی، ERD، مسیر درخواست و نتایج آزمون این بسته](docs/phase01-deliverables.fa.md)
 - [تصمیم‌های فاز اول](docs/adr/0001-phase01-project-crud.md) و [قرارداد خواندن پروژه](docs/adr/0002-project-read-contract.fa.md)
 - [طرح معماری و نقشهٔ فازهای بعد](docs/Architecture.fa.md)
+- [نتیجه فاز اول](docs/images/swagger-phase01.png)
