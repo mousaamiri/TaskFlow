@@ -9,17 +9,17 @@ Content-Type: application/json
   "description": "Pilot"
 }
 
-### List projects (200) - page default 1, pageSize default 20
+### List projects (200) - offset default 0, pageSize default 20
 GET {{baseUrl}}/api/projects
 
 ### List projects with paging
-GET {{baseUrl}}/api/projects?page=1&pageSize=20
+GET {{baseUrl}}/api/projects?offset=0&pageSize=20
 
 ### Invalid paging (400, code = paging.page_size.invalid)
-GET {{baseUrl}}/api/projects?page=1&pageSize=101
+GET {{baseUrl}}/api/projects?offset=0&pageSize=101
 
-### Paging overflow (400, code = paging.page.out_of_range)
-GET {{baseUrl}}/api/projects?page=2147483647&pageSize=100
+### Negative offset (400, code = paging.offset.invalid)
+GET {{baseUrl}}/api/projects?offset=-1&pageSize=100
 
 ### Get project by id (200, DTO, ETag response header); replace id and paste ETag into If-Match below
 GET {{baseUrl}}/api/projects/00000000-0000-0000-0000-000000000000
