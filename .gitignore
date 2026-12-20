@@ -1,0 +1,24 @@
+# Local agent instructions (not product output)
+/AGENTS.md
+
+# Visual Studio local state
+.vs/
+
+# .NET build output
+**/bin/
+**/obj/
+
+# Test output
+**/TestResults/
+
+# Local user-specific project settings
+*.csproj.user
+
+# Local environment variables (secrets); only .env.example is tracked
+.env
+.env.*
+!.env.example
+
+# Internship brief PDFs (local reference only, not part of the repository)
+/docs/TaskFlow Internship Project Brief.en.pdf
+/docs/TaskFlow Internship Project Brief.fa.pdf
