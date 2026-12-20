@@ -1,11 +1,70 @@
-# TaskFlow API — فاز ۱: مدیریت پروژه‌ها
+# TaskFlow API — فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
 
-این نسخه ایجاد، دریافت، فهرست، ویرایش و حذف پروژه را پیاده‌سازی می‌کند. احراز هویت و مدیریت وظایف در این فاز نیستند؛ API را فقط در محیط توسعه اجرا کنید.
+این نسخه ایجاد، دریافت، فهرست، ویرایش و حذف پروژه را پیاده‌سازی می‌کند و هر عملیات را به یک
+Command/Query مستقل با Handler و Pipeline در لایهٔ Application تبدیل کرده است. احراز هویت و مدیریت
+وظایف در این فاز نیستند؛ API را فقط در محیط توسعه اجرا کنید.
+
+## معماری فاز ۲ — CQRS با MediatR
+
+مسیر درخواست:
+
+```text
+HTTP Request
+    ↓
+ProjectsController            (فقط ISender.Send و تبدیل ETag/If-Match و Result به HTTP)
+    ↓
+ISender (MediatR)
+    ↓
+Pipeline Behaviors            (ValidationBehavior: اجرای Validatorها و کوتاه‌کردن مسیر روی اولین خطا؛
+                               UnitOfWorkBehavior: ذخیره‌سازی درخواست‌های نوشتن و نگاشت خطای هم‌زمانی.
+                               ترتیب این دو برای نتیجه بی‌اثر است: نتیجهٔ ناموفق هرگز ذخیره نمی‌شود.)
+    ↓
+Command / Query Handler       (منطق Use Case، بدون وابستگی به HTTP)
+    ↓
+IProjectRepository / IProjectReader / IUnitOfWork   (قراردادهای Application)
+    ↓
+EF Core / SQL Server          (پیاده‌سازی در Infrastructure)
+```
+
+ساختار لایهٔ Application:
+
+```text
+src/TaskFlow.Application/
+  Abstractions/    ICommand, ICommand<TResponse>, IQuery<TResponse>, ICommandHandler, IQueryHandler,
+                   IValidator<TRequest>, IProjectReader, IProjectRepository, IUnitOfWork
+  Behaviors/       ValidationBehavior<TRequest,TResponse>, UnitOfWorkBehavior<TRequest,TResponse>
+  Common/          Result, Result<T>, Error, ErrorType
+  Contracts/       ProjectDto, PagedResult<T>
+  Projects/
+    Commands/      CreateProject/, UpdateProject/, DeleteProject/  (…Command.cs، …CommandHandler.cs، …CommandValidator.cs)
+    Queries/       GetProjectById/, GetProjects/                   (…Query.cs، …QueryHandler.cs)
+  DependencyInjection.cs  (AddMediatR + Assembly Scanning + دو Behavior + ثبت Validatorها)
+```
+
+- هر Request فقط یک مارکر است (`ICommand`، `ICommand<TResponse>` یا `IQuery<TResponse>`) و Handler آن
+  `ICommandHandler`/`IQueryHandler` است؛ هیچ Commandی مجبور نیست خطای هم‌زمانی یا متد ساخت پاسخ را اعلام
+  کند. Behaviorها نتیجهٔ ناموفق نوع‌دار را با کمکی داخلی `Result.Failed<TResponse>` می‌سازند که
+  `Failure(Error)` خودِ پاسخ را یک‌بار برای هر نوع پاسخ کش می‌کند، و درخواست نوشتن را از روی اینترفیس
+  `ICommand`/`ICommand<TResponse>` تشخیص می‌دهند (نام کلاس نقشی ندارد).
+- `UnitOfWorkBehavior` پس از موفقیت Handler یک‌بار `SaveChangesAsync` را اجرا می‌کند و
+  `ValidationBehavior` پیش از Handler خطاهای Validator را برمی‌گرداند. هیچ Handler ای `SaveChanges` را
+  مستقیم صدا نمی‌زند و هیچ Query ای ذخیره نمی‌شود.
+- Controller فقط `ISender` (نه `IMediator`) را می‌شناسد؛ MediatR با Assembly Scanning
+  (`RegisterServicesFromAssembly`) ثبت می‌شود و Handlerها بدون Service Locator در DI پیدا می‌شوند.
+- نسخهٔ MediatR: **`12.5.0`** با مجوز Apache-2.0. نسخه‌های ۱۳ به بعد مجوز RPL-1.5/تجاری دارند و در این
+  پروژه استفاده نشدند؛ بنابراین نیازی به License Key نیست.
+- Validation در لایه‌های مسئول مانده است: فرمت ورودی و If-Match در API، قواعد Use Case (Paging و الزام
+  If-Match) در Validatorهای Application، Invariantهای دامنه در Domain، قید نهایی در دیتابیس.
+  FluentValidation نصب نشده؛ اعتبارسنجی با `IValidator<TRequest>` و `ValidationBehavior` مینیمال انجام می‌شود.
+- جزییات و نمودارها: [تحویلی‌های فاز ۰۲](docs/phase02-deliverables.fa.md) و
+  [تصمیم ۰۰۰۳](docs/adr/0003-cqrs-mediatr.md).
 
 ## پیش‌نیازها
 
 - SDK نسخهٔ `10.0.405` یا patch جدیدتر در همان باند `10.0.4xx` مطابق `global.json`؛ هدف `net10.0` و C# 14.
 - SQL Server 2022 محلی یا LocalDB روی ویندوز. EF Core و ابزار محلی `dotnet-ef` نسخهٔ `10.0.14` هستند.
+- MediatR نسخهٔ `12.5.0` (Apache-2.0) برای CQRS؛ نسخه‌های ۱۳+ که RPL-1.5/مجوز تجاری دارند استفاده نشده‌اند.
+- Moq نسخهٔ `4.21.0` (BSD-3-Clause) فقط برای تست‌های لایهٔ Application؛ هیچ وابستگی زمان اجرا اضافه نمی‌کند.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 
 ## اجرای محلی از ریشهٔ solution
@@ -59,7 +118,8 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۰۲ — CQRS و MediatR، نمودارها و مسیر درخواست](docs/phase02-deliverables.fa.md)
+- [تصمیم ۰۰۰۳ — انتقال Use Caseها به CQRS با MediatR](docs/adr/0003-cqrs-mediatr.md) و [تصمیم ۰۰۰۱](docs/adr/0001-phase01-project-crud.md) و [قرارداد خواندن پروژه](docs/adr/0002-project-read-contract.fa.md)
 - [نمودار وابستگی، ERD، مسیر درخواست و نتایج آزمون این بسته](docs/phase01-deliverables.fa.md)
-- [تصمیم‌های فاز اول](docs/adr/0001-phase01-project-crud.md) و [قرارداد خواندن پروژه](docs/adr/0002-project-read-contract.fa.md)
 - [طرح معماری و نقشهٔ فازهای بعد](docs/Architecture.fa.md)
 - [نتیجه فاز اول](docs/images/swagger-phase01.png)
