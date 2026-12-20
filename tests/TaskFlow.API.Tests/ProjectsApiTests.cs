@@ -48,6 +48,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
         Assert.False(string.IsNullOrWhiteSpace(etag));
 
         var fetched = await ReadJsonAsync(getResponse);
+        Assert.False(fetched.TryGetProperty("rowVersion", out _));
         Assert.Equal("Migration", fetched.GetProperty("name").GetString());
         Assert.Equal("Pilot", fetched.GetProperty("description").GetString());
 
@@ -55,6 +56,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture
         var listResponse = await client.GetAsync("/api/projects");
         Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
         var list = await ReadJsonAsync(listResponse);
+        Assert.All(list.GetProperty("items").EnumerateArray(), item => Assert.False(item.TryGetProperty("rowVersion", out _)));
         Assert.True(list.GetProperty("totalCount").GetInt32() >= 1);
         Assert.Contains(list.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == id);
 

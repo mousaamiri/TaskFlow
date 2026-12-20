@@ -45,6 +45,7 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
         Assert.Contains("offset", names);
         Assert.Contains("pageSize", names);
         Assert.DoesNotContain("page", names);
+        Assert.DoesNotContain("rowVersion", document.RootElement.GetProperty("components").GetProperty("schemas").GetRawText());
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("get"), "If-Match"));
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("post"), "If-Match"));
     }

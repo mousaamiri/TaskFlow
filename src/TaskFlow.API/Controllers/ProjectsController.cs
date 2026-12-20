@@ -27,7 +27,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
     }
 
     [HttpGet]
-    [ProducesResponseType(typeof(PagedResult<ProjectDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(PagedResult<ProjectResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> List(
         [FromQuery] int? offset,
@@ -35,14 +35,18 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
         CancellationToken cancellationToken)
     {
         var result = await queries.ListAsync(offset, pageSize, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return ApiProblem.FromError(result.Error!, HttpContext);
+        }
 
-        return result.IsSuccess
-            ? Ok(result.Value)
-            : ApiProblem.FromError(result.Error!, HttpContext);
+        var list = result.Value;
+        return Ok(new PagedResult<ProjectResponse>(
+            list.Items.Select(ProjectResponse.From).ToArray(), list.Offset, list.PageSize, list.TotalCount));
     }
 
     [HttpGet("{id:guid}")]
-    [ProducesResponseType(typeof(ProjectDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProjectResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
@@ -56,7 +60,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
         var project = result.Value;
         Response.Headers.ETag = FormatETag(project.RowVersion);
 
-        return Ok(project);
+        return Ok(ProjectResponse.From(project));
     }
 
     [HttpPut("{id:guid}")]
@@ -83,6 +87,7 @@ public sealed class ProjectsController(ProjectService projects, ProjectQueries q
     }
 
     [HttpDelete("{id:guid}")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
