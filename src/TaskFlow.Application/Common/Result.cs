@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace TaskFlow.Application.Common;
 
 /// <summary>Categories of expected failures, mapped to HTTP status codes by the API.</summary>
@@ -43,6 +45,31 @@ public class Result
     public static Result Failure(Error error) => new(error);
 
     public static implicit operator Result(Error error) => Failure(error);
+
+    /// <summary>
+    /// Builds the failed outcome of the response type a pipeline request declares, so a behavior can
+    /// reject a request without knowing whether it holds a <see cref="Result"/> or a
+    /// <see cref="Result{T}"/>. Both response types expose a static <c>Failure(Error)</c>; the lookup
+    /// below runs once per response type and every later call is a direct delegate.
+    /// </summary>
+    internal static TResponse Failed<TResponse>(Error error)
+        where TResponse : Result =>
+        FailureFactory<TResponse>.Create(error);
+
+    /// <summary>Caches the delegate that builds the failure of each closed response type.</summary>
+    private static class FailureFactory<TResponse>
+        where TResponse : Result
+    {
+        internal static readonly Func<Error, TResponse> Create =
+            (Func<Error, TResponse>)Delegate.CreateDelegate(
+                typeof(Func<Error, TResponse>),
+                typeof(TResponse).GetMethod(
+                    nameof(Result.Failure),
+                    BindingFlags.Public | BindingFlags.Static,
+                    [typeof(Error)])
+                ?? throw new InvalidOperationException(
+                    $"'{typeof(TResponse)}' does not expose a static Failure(Error) method."));
+    }
 }
 
 /// <summary>Outcome of an operation with a value on success.</summary>
