@@ -44,6 +44,12 @@ public class Result
 
     public static Result Failure(Error error) => new(error);
 
+    public static Result WithErrors(Error[] errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        return errors.Length == 0 ? Success() : Failure(errors[0]);
+    }
+
     public static implicit operator Result(Error error) => Failure(error);
 
     /// <summary>
@@ -95,6 +101,12 @@ public sealed class Result<T> : Result
     public static Result<T> Success(T value) => new(value);
 
     public static new Result<T> Failure(Error error) => new(error);
+
+    public new static Result<T> WithErrors(Error[] errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        return errors.Length == 0 ? Success(default!) : Failure(errors[0]);
+    }
 
     public static implicit operator Result<T>(T value) => Success(value);
 

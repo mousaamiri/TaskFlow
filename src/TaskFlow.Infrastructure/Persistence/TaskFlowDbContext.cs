@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
-using TaskFlow.Infrastructure.Identity;
-using TaskFlow.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Domain.Projects;
+using TaskFlow.Domain.Users;
+using TaskFlow.Infrastructure.Identity;
 
 namespace TaskFlow.Infrastructure.Persistence;
 
@@ -30,7 +30,10 @@ public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> option
             var id = new Guid(i + 1, 0, 0, new byte[8]);
             modelBuilder.Entity<IdentityRole<Guid>>().HasData(new IdentityRole<Guid>
             {
-                Id = id, Name = roles[i], NormalizedName = roles[i].ToUpperInvariant(), ConcurrencyStamp = id.ToString(),
+                Id = id,
+                Name = roles[i],
+                NormalizedName = roles[i].ToUpperInvariant(),
+                ConcurrencyStamp = id.ToString(),
             });
         }
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TaskFlowDbContext).Assembly);
