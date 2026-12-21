@@ -52,7 +52,7 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse>(IUnitOfWork unitOfWo
         {
             // The stored row changed after the handler read it, so the whole write is rejected and the
             // tracked changes are never committed.
-            return Result.Failed<TResponse>(ConcurrencyConflict);
+            return Result.CreateFailure<TResponse>([ConcurrencyConflict]);
         }
 
         return response;

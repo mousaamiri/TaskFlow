@@ -23,7 +23,8 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
         using var host = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:TaskFlow", "Server=localhost;Database=OpenApiOnly;Integrated Security=True");
+            builder.UseSetting("Database:MigrateOnStartup", "false");
+            builder.UseSetting("ConnectionStrings:TaskFlow", "Server=localhost;Database=OpenApiOnly;Integrated Security=True;TrustServerCertificate=True");
         });
         using var client = host.CreateClient();
         var response = await client.GetAsync("/openapi/v1.json");

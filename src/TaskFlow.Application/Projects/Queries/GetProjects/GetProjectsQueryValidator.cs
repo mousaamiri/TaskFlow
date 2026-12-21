@@ -1,5 +1,4 @@
-using TaskFlow.Application.Abstractions;
-using TaskFlow.Application.Common;
+using FluentValidation;
 
 namespace TaskFlow.Application.Projects.Queries.GetProjects;
 
@@ -7,28 +6,19 @@ namespace TaskFlow.Application.Projects.Queries.GetProjects;
 /// Guards the paging contract of the read use case: offset is a row count and page size stays inside the
 /// published range. The defaults are not a validation concern and stay in the handler.
 /// </summary>
-public sealed class GetProjectsQueryValidator : IValidator<GetProjectsQuery>
+public sealed class GetProjectsQueryValidator
+    : AbstractValidator<GetProjectsQuery>
 {
-    public IReadOnlyList<Error> Validate(GetProjectsQuery request)
+    public GetProjectsQueryValidator()
     {
-        var offset = request.Offset ?? 0;
-        var pageSize = request.PageSize ?? GetProjectsQuery.DefaultPageSize;
+        RuleFor(query => query.Offset)
+            .Must(offset => offset is null or >= 0)
+            .WithMessage("Offset must be zero or greater.")
+            .WithErrorCode("paging.offset.invalid");
 
-        if (offset < 0)
-        {
-            return [Error.Validation("paging.offset.invalid", "Offset must be zero or greater.")];
-        }
-
-        if (pageSize is < 1 or > GetProjectsQuery.MaxPageSize)
-        {
-            return
-            [
-                Error.Validation(
-                    "paging.page_size.invalid",
-                    $"Page size must be between 1 and {GetProjectsQuery.MaxPageSize}."),
-            ];
-        }
-
-        return [];
+        RuleFor(query => query.PageSize)
+            .Must(pageSize => pageSize is null or (>= 1 and <= GetProjectsQuery.MaxPageSize))
+            .WithMessage($"Page size must be between 1 and {GetProjectsQuery.MaxPageSize}.")
+            .WithErrorCode("paging.page_size.invalid");
     }
 }

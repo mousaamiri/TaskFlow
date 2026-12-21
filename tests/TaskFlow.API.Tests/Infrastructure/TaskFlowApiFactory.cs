@@ -21,8 +21,8 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.ConfigureServices((context, services) =>
         {
             var connectionString = context.Configuration.GetConnectionString("TaskFlowTests")
-                ?? throw new InvalidOperationException(
-                    "Connection string 'TaskFlowTests' is not configured. Set it in API user secrets or ConnectionStrings__TaskFlowTests.");
+                                   ?? throw new InvalidOperationException(
+                                       "Connection string 'TaskFlowTests' is not configured. Set it in API user secrets or ConnectionStrings__TaskFlowTests.");
 
             TestDatabaseGuard.Validate(connectionString, context.Configuration.GetConnectionString("TaskFlow"));
             services.RemoveAll(typeof(DbContextOptions<TaskFlowDbContext>));
@@ -40,6 +40,13 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
         {
             var connection = db.Database.GetDbConnection();
             TestDatabaseGuard.ValidateDatabase(connection.Database);
+            if (await HasStaleMigrationHistoryAsync(db))
+            {
+                throw new InvalidOperationException(
+                    "TaskFlow_Tests contains migration history that no longer matches the code " +
+                    "(for example after a migration was regenerated). Drop and recreate TaskFlow_Tests, then rerun the tests.");
+            }
+
             await db.Database.MigrateAsync();
             TestDatabaseGuard.ValidateDatabase(connection.Database);
             await db.Projects.ExecuteDeleteAsync();
@@ -48,6 +55,13 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
         {
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    private static async Task<bool> HasStaleMigrationHistoryAsync(TaskFlowDbContext db)
+    {
+        var expected = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        var applied = await db.Database.GetAppliedMigrationsAsync();
+        return applied.Any(migration => !expected.Contains(migration));
     }
 
     public new async Task DisposeAsync()

@@ -1,4 +1,8 @@
-# TaskFlow API — فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
+# TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
+
+[فاز ۳: راه‌اندازی Identity، قرارداد API و وضعیت آزمون‌ها](docs/phase03-deliverables.fa.md)
+
+## فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
 
 این نسخه ایجاد، دریافت، فهرست، ویرایش و حذف پروژه را پیاده‌سازی می‌کند و هر عملیات را به یک
 Command/Query مستقل با Handler و Pipeline در لایهٔ Application تبدیل کرده است. احراز هویت و مدیریت
@@ -31,20 +35,22 @@ EF Core / SQL Server          (پیاده‌سازی در Infrastructure)
 ```text
 src/TaskFlow.Application/
   Abstractions/    ICommand, ICommand<TResponse>, IQuery<TResponse>, ICommandHandler, IQueryHandler,
-                   IValidator<TRequest>, IProjectReader, IProjectRepository, IUnitOfWork
+                   IProjectReader, IProjectRepository, IUnitOfWork, IAccountService
   Behaviors/       ValidationBehavior<TRequest,TResponse>, UnitOfWorkBehavior<TRequest,TResponse>
   Common/          Result, Result<T>, Error, ErrorType
   Contracts/       ProjectDto, PagedResult<T>
   Projects/
     Commands/      CreateProject/, UpdateProject/, DeleteProject/  (…Command.cs، …CommandHandler.cs، …CommandValidator.cs)
-    Queries/       GetProjectById/, GetProjects/                   (…Query.cs، …QueryHandler.cs)
-  DependencyInjection.cs  (AddMediatR + Assembly Scanning + دو Behavior + ثبت Validatorها)
+    Queries/       GetProjectById/, GetProjects/                   (…Query.cs، …QueryHandler.cs، …QueryValidator.cs)
+  Auth/            AuthCommand.cs، AuthHandler.cs، AuthValidators.cs، Register/Login/ConfirmEmail/
+                   ResendConfirmation/ForgotPassword/ResetPassword
+  DependencyInjection.cs  (AddMediatR + Assembly Scanning + دو Behavior + AddValidatorsFromAssembly)
 ```
 
 - هر Request فقط یک مارکر است (`ICommand`، `ICommand<TResponse>` یا `IQuery<TResponse>`) و Handler آن
   `ICommandHandler`/`IQueryHandler` است؛ هیچ Commandی مجبور نیست خطای هم‌زمانی یا متد ساخت پاسخ را اعلام
-  کند. Behaviorها نتیجهٔ ناموفق نوع‌دار را با کمکی داخلی `Result.Failed<TResponse>` می‌سازند که
-  `Failure(Error)` خودِ پاسخ را یک‌بار برای هر نوع پاسخ کش می‌کند، و درخواست نوشتن را از روی اینترفیس
+  کند. Behaviorها نتیجهٔ ناموفق نوع‌دار را با کمکی‌های ایستای `Result.WithErrors` / `Result<T>.WithErrors`
+  و `Result.Failed<TResponse>` می‌سازند، و درخواست نوشتن را از روی اینترفیس
   `ICommand`/`ICommand<TResponse>` تشخیص می‌دهند (نام کلاس نقشی ندارد).
 - `UnitOfWorkBehavior` پس از موفقیت Handler یک‌بار `SaveChangesAsync` را اجرا می‌کند و
   `ValidationBehavior` پیش از Handler خطاهای Validator را برمی‌گرداند. هیچ Handler ای `SaveChanges` را
@@ -55,15 +61,26 @@ src/TaskFlow.Application/
   پروژه استفاده نشدند؛ بنابراین نیازی به License Key نیست.
 - Validation در لایه‌های مسئول مانده است: فرمت ورودی و If-Match در API، قواعد Use Case (Paging و الزام
   If-Match) در Validatorهای Application، Invariantهای دامنه در Domain، قید نهایی در دیتابیس.
-  FluentValidation نصب نشده؛ اعتبارسنجی با `IValidator<TRequest>` و `ValidationBehavior` مینیمال انجام می‌شود.
+  اعتبارسنجی با **FluentValidation** انجام می‌شود: Validatorها از `AbstractValidator<T>` ارث می‌برند و
+  `ValidationBehavior` همهٔ `IValidator<TRequest>`ها را موازی اجرا و اولین خطا را با `Result` برمی‌گرداند.
+  کدهای خطای پایدار تعریف‌شده با `WithErrorCode` حفظ می‌شوند و خطاهای نوع‌دار مانند پیش‌شرط `428` از طریق
+  `WithError`/`WithState` بدون تبدیل به `400` عبور می‌کنند. Commandهای Auth نیز از همین Pipeline عبور می‌کنند.
 - جزییات و نمودارها: [تحویلی‌های فاز ۰۲](docs/phase02-deliverables.fa.md) و
   [تصمیم ۰۰۰۳](docs/adr/0003-cqrs-mediatr.md).
+
+## فاز ۳ — Identity و FluentValidation
+
+فاز ۳ حساب کاربری (ثبت‌نام، ورود، تأیید ایمیل، بازنشانی رمز، قفل حساب، Rate Limit) و بازنویسی
+اعتبارسنجی روی FluentValidation را اضافه می‌کند. صدور JWT، Refresh Token و مجوزدهی مبتنی بر نقش
+مطابق نقشهٔ راه در فازهای بعدی (فاز ۴ به بعد) پیاده‌سازی می‌شوند. معماری اعتبارسنجی، ثبت DI،
+راهبرد آزمون‌ها و شواهد اجرا در [تحویلی‌های فاز ۳](docs/phase03-deliverables.fa.md) آمده است.
 
 ## پیش‌نیازها
 
 - SDK نسخهٔ `10.0.405` یا patch جدیدتر در همان باند `10.0.4xx` مطابق `global.json`؛ هدف `net10.0` و C# 14.
-- SQL Server 2022 محلی یا LocalDB روی ویندوز. EF Core و ابزار محلی `dotnet-ef` نسخهٔ `10.0.14` هستند.
+- SQL Server 2022 محلی یا LocalDB روی ویندوز. EF Core و ابزار محلی `dotnet-ef` نسخهٔ `10.0.16` هستند.
 - MediatR نسخهٔ `12.5.0` (Apache-2.0) برای CQRS؛ نسخه‌های ۱۳+ که RPL-1.5/مجوز تجاری دارند استفاده نشده‌اند.
+- FluentValidation و `FluentValidation.DependencyInjectionExtensions` نسخهٔ `12.2.0` برای اعتبارسنجی درخواست‌ها؛ بسته‌های Microsoft نسخهٔ `10.0.16` هستند و `dotnet package list --vulnerable --include-transitive` آسیب‌پذیری گزارش نمی‌کند.
 - Moq نسخهٔ `4.21.0` (BSD-3-Clause) فقط برای تست‌های لایهٔ Application؛ هیچ وابستگی زمان اجرا اضافه نمی‌کند.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 

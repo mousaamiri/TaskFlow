@@ -48,4 +48,15 @@ public class ResultTests
         Assert.False(typed.IsSuccess);
         Assert.Equal(error, typed.Error);
     }
+
+    [Fact]
+    public void WithErrors_returns_success_for_no_errors_and_the_first_error_otherwise()
+    {
+        var error = Error.Validation("project.name.empty", "Project name must not be blank.");
+
+        Assert.True(Result.WithErrors([]).IsSuccess);
+        Assert.Equal(error, Result.WithErrors([error]).Error);
+        Assert.True(Result<int>.WithErrors([]).IsSuccess);
+        Assert.Equal(error, Result<int>.WithErrors([error]).Error);
+    }
 }
