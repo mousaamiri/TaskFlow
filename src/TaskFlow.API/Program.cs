@@ -1,8 +1,10 @@
 using System.Threading.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using TaskFlow.API;
 using TaskFlow.API.Middleware;
 using TaskFlow.Application;
 using TaskFlow.Infrastructure;
+using TaskFlow.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -27,6 +29,14 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 if (app.Environment.IsDevelopment())
 {
+    // Apply migrations automatically (creates DB if it doesn't exist)
+    if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
+    {
+        using var scope = app.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+        await dbContext.Database.MigrateAsync();
+    }
+
     app.MapOpenApi();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TaskFlow API"));
 }
