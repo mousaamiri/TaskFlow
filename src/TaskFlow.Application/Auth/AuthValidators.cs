@@ -9,42 +9,56 @@ namespace TaskFlow.Application.Auth;
 internal static class AuthValidationRules
 {
     private const string InvalidRequestCode = "auth.invalid_request";
-    private const string InvalidRequestMessage = "Invalid account request.";
 
     internal static IRuleBuilderOptions<T, string> ValidEmail<T>(this IRuleBuilderInitial<T, string> rule)
         where T : AuthCommand =>
         rule.Cascade(CascadeMode.Stop)
-            .NotEmpty().Invalid()
-            .MaximumLength(256).Invalid()
-            .EmailAddress().Invalid()
-            .Must(value => !value.Any(char.IsWhiteSpace)).Invalid();
+            .NotEmpty()
+                .WithMessage("Email is required.")
+                .WithErrorCode(InvalidRequestCode)
+            .MaximumLength(256)
+                .WithMessage("Email must not exceed 256 characters.")
+                .WithErrorCode(InvalidRequestCode)
+            .EmailAddress()
+                .WithMessage("Email format is invalid.")
+                .WithErrorCode(InvalidRequestCode)
+            .Must(value => !value.Any(char.IsWhiteSpace))
+                .WithMessage("Email must not contain whitespace.")
+                .WithErrorCode(InvalidRequestCode);
 
     internal static IRuleBuilderOptions<T, string> RequiredText<T>(
-        this IRuleBuilderInitial<T, string> rule,
-        int maxLength)
-        where T : AuthCommand =>
-        rule.Cascade(CascadeMode.Stop)
-            .NotEmpty().Invalid()
-            .MaximumLength(maxLength).Invalid();
+            this IRuleBuilderInitial<T, string> rule,
+            int maxLength)
+            where T : AuthCommand =>
+            rule.Cascade(CascadeMode.Stop)
+                .NotEmpty()
+                    .WithMessage("This field is required.")
+                    .WithErrorCode(InvalidRequestCode)
+                .MaximumLength(maxLength)
+                    .WithMessage($"This field must not exceed {maxLength} characters.")
+                    .WithErrorCode(InvalidRequestCode);
 
     internal static IRuleBuilderOptions<T, string> RequiredLength<T>(
-        this IRuleBuilderInitial<T, string> rule,
-        int min,
-        int max)
-        where T : AuthCommand =>
-        rule.Cascade(CascadeMode.Stop)
-            .NotEmpty().Invalid()
-            .Length(min, max).Invalid();
+         this IRuleBuilderInitial<T, string> rule,
+         int min,
+         int max)
+         where T : AuthCommand =>
+         rule.Cascade(CascadeMode.Stop)
+             .NotEmpty()
+                 .WithMessage("This field is required.")
+                 .WithErrorCode(InvalidRequestCode)
+             .Length(min, max)
+                 .WithMessage($"This field must be between {min} and {max} characters.")
+                 .WithErrorCode(InvalidRequestCode);
 
     internal static IRuleBuilderOptions<T, string?> OptionalText<T>(
-        this IRuleBuilderInitial<T, string?> rule,
-        int maxLength)
-        where T : AuthCommand =>
-        rule.MaximumLength(maxLength).Invalid();
+           this IRuleBuilderInitial<T, string?> rule,
+           int maxLength)
+           where T : AuthCommand =>
+           rule.MaximumLength(maxLength)
+               .WithMessage($"This field must not exceed {maxLength} characters.")
+               .WithErrorCode(InvalidRequestCode);
 
-    private static IRuleBuilderOptions<T, TProperty> Invalid<T, TProperty>(
-        this IRuleBuilderOptions<T, TProperty> rule) =>
-        rule.WithMessage(InvalidRequestMessage).WithErrorCode(InvalidRequestCode);
 }
 
 public sealed class RegisterValidator : AbstractValidator<Register>

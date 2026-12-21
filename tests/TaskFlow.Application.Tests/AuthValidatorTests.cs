@@ -9,7 +9,10 @@ public sealed class AuthValidatorTests
     private static void AssertInvalid(FluentValidation.Results.ValidationResult result)
     {
         Assert.False(result.IsValid);
-        Assert.All(result.Errors, failure => Assert.Equal(Code, failure.ErrorCode));
+        foreach (var failure in result.Errors)
+        {
+            Assert.Equal(Code, failure.ErrorCode);
+        }
     }
 
     [Theory]

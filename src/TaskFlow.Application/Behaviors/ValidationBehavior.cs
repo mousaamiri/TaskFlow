@@ -29,23 +29,23 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
         ValidationResult[] results = await Task.WhenAll(
             validators.Select(validator => validator.ValidateAsync(context, cancellationToken)));
 
-        ValidationFailure? failure = results
+        var failures = results
             .Where(result => !result.IsValid)
             .SelectMany(result => result.Errors)
-            .FirstOrDefault();
+            .ToList();
 
-        if (failure is null)
+        if (failures.Count == 0)
         {
             return await next(cancellationToken);
         }
 
         // A validator may attach the typed Error (for example a 428 precondition) through WithState;
         // otherwise the failure is a request-shape error and keeps its stable code when one is declared.
-        Error error = failure.CustomState is Error typedError
-            ? typedError
-            : Error.Validation(ResolveErrorCode(failure), failure.ErrorMessage);
+        var errors = failures.Select(failure =>
+            failure.CustomState as Error ?? Error.Validation(ResolveErrorCode(failure), failure.ErrorMessage, failure.PropertyName))
+            .ToArray();
 
-        return Result.Failed<TResponse>(error);
+        return Result.CreateFailure<TResponse>(errors);
     }
 
     /// <summary>
@@ -54,8 +54,8 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
     /// <c>{RequestName}.{PropertyName}</c> convention; explicitly declared codes are preserved.
     /// </summary>
     private static string ResolveErrorCode(ValidationFailure failure) =>
-        string.IsNullOrWhiteSpace(failure.ErrorCode)
-        || failure.ErrorCode.EndsWith("Validator", StringComparison.Ordinal)
+        string.IsNullOrWhiteSpace(failure.ErrorCode) || failure.ErrorCode.EndsWith("Validator", StringComparison.Ordinal)
             ? $"{typeof(TRequest).Name}.{failure.PropertyName}"
             : failure.ErrorCode;
+
 }

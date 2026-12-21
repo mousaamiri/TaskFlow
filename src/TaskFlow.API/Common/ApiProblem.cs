@@ -19,20 +19,20 @@ internal static class ApiProblem
             _ => StatusCodes.Status500InternalServerError,
         };
 
-        return new ObjectResult(Create(status, error.Code, error.Message, context))
+        return new ObjectResult(Create(status, error.Code, error.Message, context, error.propertyName))
         {
             StatusCode = status,
             ContentTypes = { ContentType },
         };
     }
 
-    public static ProblemDetails Create(int status, string code, string detail, HttpContext context)
+    public static ProblemDetails Create(int status, string code, string detail, HttpContext context, string? propertyName = null)
     {
         var problem = new ProblemDetails
         {
             Status = status,
             Title = ReasonPhrase(status),
-            Detail = detail,
+            Detail = propertyName == null ? detail : $"{propertyName} : {detail}",
             Type = $"https://httpstatuses.io/{status}",
         };
 

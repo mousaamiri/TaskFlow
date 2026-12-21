@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace TaskFlow.Application.Common;
 
 /// <summary>Categories of expected failures, mapped to HTTP status codes by the API.</summary>
@@ -13,69 +11,73 @@ public enum ErrorType
 }
 
 /// <summary>An expected failure with a stable code.</summary>
-public sealed record Error(ErrorType Type, string Code, string Message)
+public sealed record Error(ErrorType Type, string Code, string Message, string? propertyName = null)
 {
-    public static Error Validation(string code, string message) => new(ErrorType.Validation, code, message);
-
-    public static Error NotFound(string code, string message) => new(ErrorType.NotFound, code, message);
-
-    public static Error Conflict(string code, string message) => new(ErrorType.Conflict, code, message);
-
-    public static Error PreconditionFailed(string code, string message) =>
-        new(ErrorType.PreconditionFailed, code, message);
-
-    public static Error PreconditionRequired(string code, string message) =>
-        new(ErrorType.PreconditionRequired, code, message);
+    public static Error Validation(string code, string message, string? propertyName = null) => new(ErrorType.Validation, code, message, propertyName);
+    public static Error NotFound(string code, string message, string? propertyName = null) => new(ErrorType.NotFound, code, message, propertyName);
+    public static Error Conflict(string code, string message, string? propertyName = null) => new(ErrorType.Conflict, code, message, propertyName);
+    public static Error PreconditionFailed(string code, string message, string? propertyName = null) => new(ErrorType.PreconditionFailed, code, message, propertyName);
+    public static Error PreconditionRequired(string code, string message, string? propertyName = null) => new(ErrorType.PreconditionRequired, code, message, propertyName);
 }
 
 /// <summary>Outcome of an operation without a value.</summary>
 public class Result
 {
-    protected Result(Error? error)
+    protected Result(Error[] errors)
     {
-        Error = error;
+        Errors = errors;
     }
 
-    public bool IsSuccess => Error is null;
+    public bool IsSuccess => Errors.Count == 0;
 
-    public Error? Error { get; }
+    public IReadOnlyList<Error> Errors { get; }
 
-    public static Result Success() => new(null);
+    public Error? Error => Errors.FirstOrDefault();
 
-    public static Result Failure(Error error) => new(error);
+    public static Result Success() => new([]);
 
-    public static Result WithErrors(Error[] errors)
+    public static Result Failure(Error[] errors) => new(errors);
+    public static Result Failure(Error error) => new([error]);
+
+
+    public static Result WithErrors(IEnumerable<Error> errors)
     {
         ArgumentNullException.ThrowIfNull(errors);
-        return errors.Length == 0 ? Success() : Failure(errors[0]);
+        return new Result(errors.ToArray());
     }
-
-    public static implicit operator Result(Error error) => Failure(error);
-
-    /// <summary>
-    /// Builds the failed outcome of the response type a pipeline request declares, so a behavior can
-    /// reject a request without knowing whether it holds a <see cref="Result"/> or a
-    /// <see cref="Result{T}"/>. Both response types expose a static <c>Failure(Error)</c>; the lookup
-    /// below runs once per response type and every later call is a direct delegate.
-    /// </summary>
-    internal static TResponse Failed<TResponse>(Error error)
-        where TResponse : Result =>
-        FailureFactory<TResponse>.Create(error);
-
-    /// <summary>Caches the delegate that builds the failure of each closed response type.</summary>
-    private static class FailureFactory<TResponse>
+    // --- Factory to Generic catst ---
+    public static TResponse CreateFailure<TResponse>(Error[] errors)
         where TResponse : Result
     {
-        internal static readonly Func<Error, TResponse> Create =
-            (Func<Error, TResponse>)Delegate.CreateDelegate(
-                typeof(Func<Error, TResponse>),
-                typeof(TResponse).GetMethod(
-                    nameof(Result.Failure),
-                    BindingFlags.Public | BindingFlags.Static,
-                    [typeof(Error)])
-                ?? throw new InvalidOperationException(
-                    $"'{typeof(TResponse)}' does not expose a static Failure(Error) method."));
+        // Result mode (no value)
+        if (typeof(TResponse) == typeof(Result))
+        {
+            return (TResponse)Result.Failure(errors);
+        }
+
+        // Result<T> state
+        if (typeof(TResponse).IsGenericType &&
+        typeof(TResponse).GetGenericTypeDefinition() == typeof(Result<>))
+        {
+            var genericArgument = typeof(TResponse).GetGenericArguments()[0];
+            var failureMethod = typeof(Result<>)
+                .MakeGenericType(genericArgument)
+                .GetMethod(nameof(Result<object>.Failure), [typeof(Error[])])!;
+
+            return (TResponse)failureMethod.Invoke(null, [errors])!;
+        }
+
+        throw new InvalidOperationException(
+            $"CreateFailure only supports Result and Result<T>. Got: {typeof(TResponse).Name}");
     }
+    public static TResponse CreateFailure<TResponse>(Error error)
+    where TResponse : Result
+    {
+        return CreateFailure<TResponse>([error]);
+    }
+    // --- Implicit conversions ---
+    public static implicit operator Result(Error error) => Failure([error]);
+    public static implicit operator Result(Error[] errors) => Failure(errors);
 }
 
 /// <summary>Outcome of an operation with a value on success.</summary>
@@ -83,14 +85,12 @@ public sealed class Result<T> : Result
 {
     private readonly T? _value;
 
-    private Result(T value)
-        : base(null)
+    private Result(T value) : base([])
     {
         _value = value;
     }
 
-    private Result(Error error)
-        : base(error)
+    private Result(Error[] errors) : base(errors)
     {
     }
 
@@ -100,15 +100,21 @@ public sealed class Result<T> : Result
 
     public static Result<T> Success(T value) => new(value);
 
-    public static new Result<T> Failure(Error error) => new(error);
-
-    public new static Result<T> WithErrors(Error[] errors)
+    public static new Result<T> Failure(Error[] errors)
     {
         ArgumentNullException.ThrowIfNull(errors);
-        return errors.Length == 0 ? Success(default!) : Failure(errors[0]);
+        return new Result<T>(errors);
     }
 
-    public static implicit operator Result<T>(T value) => Success(value);
+    public static Result<T> WithErrors(Error[] errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        return new Result<T>(errors);
+    }
 
-    public static implicit operator Result<T>(Error error) => Failure(error);
+
+    // --- Implicit conversions ---
+    public static implicit operator Result<T>(T value) => Success(value);
+    public static implicit operator Result<T>(Error error) => Failure([error]);
+    public static implicit operator Result<T>(Error[] errors) => Failure(errors);
 }
