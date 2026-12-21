@@ -21,8 +21,8 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.ConfigureServices((context, services) =>
         {
             var connectionString = context.Configuration.GetConnectionString("TaskFlowTests")
-                ?? throw new InvalidOperationException(
-                    "Connection string 'TaskFlowTests' is not configured. Set it in API user secrets or ConnectionStrings__TaskFlowTests.");
+                                   ?? throw new InvalidOperationException(
+                                       "Connection string 'TaskFlowTests' is not configured. Set it in API user secrets or ConnectionStrings__TaskFlowTests.");
 
             TestDatabaseGuard.Validate(connectionString, context.Configuration.GetConnectionString("TaskFlow"));
             services.RemoveAll(typeof(DbContextOptions<TaskFlowDbContext>));
