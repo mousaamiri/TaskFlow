@@ -13,11 +13,17 @@ public sealed class UserProfile
     public static UserProfile Create(Guid userId, string displayName, string? department)
     {
         if (userId == Guid.Empty)
+        {
             throw new DomainException("profile.user_id", "A user is required.");
+        }
         if (string.IsNullOrWhiteSpace(displayName) || displayName.Trim().Length > 100)
+        {
             throw new DomainException("profile.display_name", "Enter a name of up to 100 characters.");
+        }
         if (department?.Trim().Length > 100)
+        {
             throw new DomainException("profile.department", "Department cannot exceed 100 characters.");
+        }
 
         return new UserProfile
         {
