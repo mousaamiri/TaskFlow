@@ -16,6 +16,7 @@
 
 # Local user-specific project settings
 *.csproj.user
+/TaskFlow.sln.DotSettings.user
 
 # Local environment variables (secrets); only .env.example is tracked
 .env
