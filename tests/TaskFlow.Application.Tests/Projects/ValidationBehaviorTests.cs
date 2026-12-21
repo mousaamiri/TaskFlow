@@ -1,11 +1,14 @@
 using FluentValidation;
 using FluentValidation.Results;
 using Moq;
+using TaskFlow.Application.Auth;
 using TaskFlow.Application.Behaviors;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
 using TaskFlow.Application.Projects.Commands.CreateProject;
 using TaskFlow.Application.Projects.Commands.DeleteProject;
 using TaskFlow.Application.Projects.Commands.UpdateProject;
+using TaskFlow.Application.Projects.Queries.GetProjects;
 
 namespace TaskFlow.Application.Tests.Projects;
 
@@ -19,6 +22,11 @@ public class ValidationBehaviorTests
 
     private static Task<ValidationResult> Fails(string propertyName, string message) =>
         Task.FromResult(new ValidationResult([new ValidationFailure(propertyName, message)]));
+
+    private sealed class PlainNameValidator : AbstractValidator<CreateProjectCommand>
+    {
+        public PlainNameValidator() => RuleFor(command => command.Name).NotEmpty();
+    }
 
     [Fact]
     public async Task Handle_returns_the_first_error_and_never_calls_the_handler()
@@ -126,7 +134,51 @@ public class ValidationBehaviorTests
     }
 
     [Fact]
-    public async Task Handle_runs_a_real_fluent_validator_and_maps_its_failures()
+    public async Task Handle_replaces_the_default_fluent_validator_code_with_the_request_convention()
+    {
+        var behavior = new ValidationBehavior<CreateProjectCommand, Result<Guid>>([new PlainNameValidator()]);
+        var handlerCalled = false;
+
+        var response = await behavior.Handle(
+            new CreateProjectCommand(null, null),
+            _ =>
+            {
+                handlerCalled = true;
+                return Task.FromResult<Result<Guid>>(Guid.NewGuid());
+            },
+            CancellationToken.None);
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(ErrorType.Validation, response.Error!.Type);
+        Assert.Equal("CreateProjectCommand.Name", response.Error.Code);
+        Assert.False(handlerCalled);
+    }
+
+    [Fact]
+    public async Task Handle_preserves_the_declared_stable_error_code()
+    {
+        var behavior = new ValidationBehavior<GetProjectsQuery, Result<PagedResult<ProjectDto>>>(
+            [new GetProjectsQueryValidator()]);
+        var handlerCalled = false;
+
+        var response = await behavior.Handle(
+            new GetProjectsQuery(-1, 101),
+            _ =>
+            {
+                handlerCalled = true;
+                return Task.FromResult<Result<PagedResult<ProjectDto>>>(
+                    new PagedResult<ProjectDto>([], 0, 20, 0));
+            },
+            CancellationToken.None);
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(ErrorType.Validation, response.Error!.Type);
+        Assert.Equal("paging.offset.invalid", response.Error.Code);
+        Assert.False(handlerCalled);
+    }
+
+    [Fact]
+    public async Task Handle_runs_a_real_validator_and_keeps_the_typed_precondition_error()
     {
         var behavior = new ValidationBehavior<DeleteProjectCommand, Result>([new DeleteProjectCommandValidator()]);
         var handlerCalled = false;
@@ -141,9 +193,30 @@ public class ValidationBehaviorTests
             CancellationToken.None);
 
         Assert.False(response.IsSuccess);
-        Assert.Equal(ErrorType.Validation, response.Error!.Type);
-        Assert.Equal("DeleteProjectCommand.ExpectedRowVersion", response.Error.Code);
+        Assert.Equal(ErrorType.PreconditionRequired, response.Error!.Type);
+        Assert.Equal("project.if_match.required", response.Error.Code);
         Assert.Equal("If-Match is required.", response.Error.Message);
+        Assert.False(handlerCalled);
+    }
+
+    [Fact]
+    public async Task Handle_rejects_an_invalid_auth_request_before_the_account_service_runs()
+    {
+        var behavior = new ValidationBehavior<Register, Result>([new RegisterValidator()]);
+        var handlerCalled = false;
+
+        var response = await behavior.Handle(
+            new Register { Email = "invalid", DisplayName = "Sam", Password = "Strong!Password1" },
+            _ =>
+            {
+                handlerCalled = true;
+                return Task.FromResult(Result.Success());
+            },
+            CancellationToken.None);
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(ErrorType.Validation, response.Error!.Type);
+        Assert.Equal("auth.invalid_request", response.Error.Code);
         Assert.False(handlerCalled);
     }
 }

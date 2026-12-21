@@ -7,24 +7,11 @@ namespace TaskFlow.Application.Tests;
 public sealed class AuthHandlerTests
 {
     private readonly Mock<IAccountService> _accounts = new(MockBehavior.Strict);
-    private readonly AuthValidator _validator = new();
 
-    private AuthHandler CreateSut() => new(_accounts.Object, _validator);
-
-    [Fact]
-    public async Task Register_with_invalid_email_is_rejected_without_calling_the_account_service()
-    {
-        var response = await CreateSut().Handle(
-            new Register { Email = "invalid", DisplayName = "Sam", Password = "Strong!Password1" },
-            CancellationToken.None);
-
-        Assert.False(response.IsSuccess);
-        Assert.Equal(ErrorType.Validation, response.Error!.Type);
-        Assert.Equal("auth.invalid_request", response.Error.Code);
-    }
+    private AuthHandler CreateSut() => new(_accounts.Object);
 
     [Fact]
-    public async Task Register_with_valid_shape_delegates_to_the_account_service()
+    public async Task Register_delegates_to_the_account_service()
     {
         var request = new Register { Email = "sam@example.com", DisplayName = "Sam", Password = "Strong!Password1" };
         _accounts
@@ -49,5 +36,30 @@ public sealed class AuthHandlerTests
 
         Assert.False(response.IsSuccess);
         Assert.Equal("auth.denied", response.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Every_account_command_delegates_to_the_account_service()
+    {
+        const string email = "sam@example.com";
+        var confirm = new ConfirmEmail { Email = email, Token = "token" };
+        var resend = new ResendConfirmation { Email = email };
+        var forgot = new ForgotPassword { Email = email };
+        var reset = new ResetPassword { Email = email, Token = "token", NewPassword = "Strong!Password1" };
+        _accounts.Setup(accounts => accounts.ConfirmAsync(confirm, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success());
+        _accounts.Setup(accounts => accounts.ResendAsync(resend, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success());
+        _accounts.Setup(accounts => accounts.ForgotAsync(forgot, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success());
+        _accounts.Setup(accounts => accounts.ResetAsync(reset, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success());
+
+        var sut = CreateSut();
+
+        Assert.True((await sut.Handle(confirm, CancellationToken.None)).IsSuccess);
+        Assert.True((await sut.Handle(resend, CancellationToken.None)).IsSuccess);
+        Assert.True((await sut.Handle(forgot, CancellationToken.None)).IsSuccess);
+        Assert.True((await sut.Handle(reset, CancellationToken.None)).IsSuccess);
+        _accounts.Verify(accounts => accounts.ConfirmAsync(confirm, It.IsAny<CancellationToken>()), Times.Once);
+        _accounts.Verify(accounts => accounts.ResendAsync(resend, It.IsAny<CancellationToken>()), Times.Once);
+        _accounts.Verify(accounts => accounts.ForgotAsync(forgot, It.IsAny<CancellationToken>()), Times.Once);
+        _accounts.Verify(accounts => accounts.ResetAsync(reset, It.IsAny<CancellationToken>()), Times.Once);
     }
 }

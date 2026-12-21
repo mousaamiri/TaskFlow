@@ -9,11 +9,8 @@ using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests;
 
-[CollectionDefinition("Auth SQL", DisableParallelization = true)]
-public sealed class AuthSqlCollection { }
-
-[Collection("Auth SQL")]
-public sealed class AuthApiTests(TaskFlowApiFactory factory) : IClassFixture<TaskFlowApiFactory>
+[Collection(SqlCollection.Name)]
+public sealed class AuthApiTests(TaskFlowApiFactory factory)
 {
     [Fact]
     public async Task Account_lifecycle_keeps_failures_and_rejects_token_replay()

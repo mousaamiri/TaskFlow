@@ -19,7 +19,8 @@ namespace TaskFlow.API.Tests;
 /// discoverable and the unit-of-work behavior is attached to the pipeline. The HTTP integration tests
 /// cover the other half, that a request travels Controller then ISender then handler.
 /// </summary>
-public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory) : IClassFixture<TaskFlowApiFactory>
+[Collection(SqlCollection.Name)]
+public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
 {
     [Fact]
     public void Api_resolves_the_sender_and_every_use_case_handler()
@@ -65,6 +66,11 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory) : IClas
         Assert.IsType<UpdateProjectCommandValidator>(provider.GetRequiredService<IValidator<UpdateProjectCommand>>());
         Assert.IsType<DeleteProjectCommandValidator>(provider.GetRequiredService<IValidator<DeleteProjectCommand>>());
         Assert.IsType<GetProjectsQueryValidator>(provider.GetRequiredService<IValidator<GetProjectsQuery>>());
-        Assert.IsType<AuthValidator>(provider.GetRequiredService<IValidator<AuthCommand>>());
+        Assert.IsType<RegisterValidator>(provider.GetRequiredService<IValidator<Register>>());
+        Assert.IsType<LoginValidator>(provider.GetRequiredService<IValidator<Login>>());
+        Assert.IsType<ConfirmEmailValidator>(provider.GetRequiredService<IValidator<ConfirmEmail>>());
+        Assert.IsType<ResendConfirmationValidator>(provider.GetRequiredService<IValidator<ResendConfirmation>>());
+        Assert.IsType<ForgotPasswordValidator>(provider.GetRequiredService<IValidator<ForgotPassword>>());
+        Assert.IsType<ResetPasswordValidator>(provider.GetRequiredService<IValidator<ResetPassword>>());
     }
 }
