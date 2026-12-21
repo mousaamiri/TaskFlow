@@ -1,8 +1,10 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Moq;
-using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Behaviors;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Projects.Commands.CreateProject;
+using TaskFlow.Application.Projects.Commands.DeleteProject;
 using TaskFlow.Application.Projects.Commands.UpdateProject;
 
 namespace TaskFlow.Application.Tests.Projects;
@@ -13,12 +15,18 @@ public class ValidationBehaviorTests
 
     private ValidationBehavior<CreateProjectCommand, Result<Guid>> CreateSut() => new([_validator.Object]);
 
+    private static Task<ValidationResult> Passes() => Task.FromResult(new ValidationResult());
+
+    private static Task<ValidationResult> Fails(string propertyName, string message) =>
+        Task.FromResult(new ValidationResult([new ValidationFailure(propertyName, message)]));
+
     [Fact]
-    public async Task Handle_returns_the_error_and_never_calls_the_handler()
+    public async Task Handle_returns_the_first_error_and_never_calls_the_handler()
     {
         _validator
-            .Setup(validator => validator.Validate(It.IsAny<CreateProjectCommand>()))
-            .Returns([Error.Validation("project.name.empty", "Project name must not be blank.")]);
+            .Setup(validator => validator.ValidateAsync(
+                It.IsAny<IValidationContext>(), It.IsAny<CancellationToken>()))
+            .Returns(Fails("Name", "Project name must not be blank."));
         var handlerCalled = false;
 
         var response = await CreateSut().Handle(
@@ -32,7 +40,8 @@ public class ValidationBehaviorTests
 
         Assert.False(response.IsSuccess);
         Assert.Equal(ErrorType.Validation, response.Error!.Type);
-        Assert.Equal("project.name.empty", response.Error.Code);
+        Assert.Equal("CreateProjectCommand.Name", response.Error.Code);
+        Assert.Equal("Project name must not be blank.", response.Error.Message);
         Assert.False(handlerCalled);
     }
 
@@ -40,8 +49,9 @@ public class ValidationBehaviorTests
     public async Task Handle_continues_to_the_handler_when_no_validator_reports_an_error()
     {
         _validator
-            .Setup(validator => validator.Validate(It.IsAny<CreateProjectCommand>()))
-            .Returns([]);
+            .Setup(validator => validator.ValidateAsync(
+                It.IsAny<IValidationContext>(), It.IsAny<CancellationToken>()))
+            .Returns(Passes());
         var id = Guid.NewGuid();
 
         var response = await CreateSut().Handle(
@@ -51,7 +61,10 @@ public class ValidationBehaviorTests
 
         Assert.True(response.IsSuccess);
         Assert.Equal(id, response.Value);
-        _validator.Verify(validator => validator.Validate(It.IsAny<CreateProjectCommand>()), Times.Once);
+        _validator.Verify(
+            validator => validator.ValidateAsync(
+                It.IsAny<IValidationContext>(), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
@@ -59,8 +72,9 @@ public class ValidationBehaviorTests
     {
         var validator = new Mock<IValidator<UpdateProjectCommand>>(MockBehavior.Strict);
         validator
-            .Setup(inner => inner.Validate(It.IsAny<UpdateProjectCommand>()))
-            .Returns([Error.PreconditionRequired("project.if_match.required", "If-Match is required.")]);
+            .Setup(inner => inner.ValidateAsync(
+                It.IsAny<IValidationContext>(), It.IsAny<CancellationToken>()))
+            .Returns(Fails("ExpectedRowVersion", "If-Match is required."));
         var behavior = new ValidationBehavior<UpdateProjectCommand, Result>([validator.Object]);
 
         var response = await behavior.Handle(
@@ -69,8 +83,8 @@ public class ValidationBehaviorTests
             CancellationToken.None);
 
         Assert.False(response.IsSuccess);
-        Assert.Equal(ErrorType.PreconditionRequired, response.Error!.Type);
-        Assert.Equal("project.if_match.required", response.Error.Code);
+        Assert.Equal(ErrorType.Validation, response.Error!.Type);
+        Assert.Equal("UpdateProjectCommand.ExpectedRowVersion", response.Error.Code);
     }
 
     [Fact]
@@ -78,8 +92,9 @@ public class ValidationBehaviorTests
     {
         using var cts = new CancellationTokenSource();
         _validator
-            .Setup(validator => validator.Validate(It.IsAny<CreateProjectCommand>()))
-            .Returns([]);
+            .Setup(validator => validator.ValidateAsync(
+                It.IsAny<IValidationContext>(), It.IsAny<CancellationToken>()))
+            .Returns(Passes());
         CancellationToken received = default;
 
         var response = await CreateSut().Handle(
@@ -93,5 +108,42 @@ public class ValidationBehaviorTests
 
         Assert.True(response.IsSuccess);
         Assert.Equal(cts.Token, received);
+    }
+
+    [Fact]
+    public async Task Handle_skips_validation_and_calls_the_handler_when_no_validator_is_registered()
+    {
+        var behavior = new ValidationBehavior<CreateProjectCommand, Result<Guid>>([]);
+        var id = Guid.NewGuid();
+
+        var response = await behavior.Handle(
+            new CreateProjectCommand("A", null),
+            _ => Task.FromResult<Result<Guid>>(id),
+            CancellationToken.None);
+
+        Assert.True(response.IsSuccess);
+        Assert.Equal(id, response.Value);
+    }
+
+    [Fact]
+    public async Task Handle_runs_a_real_fluent_validator_and_maps_its_failures()
+    {
+        var behavior = new ValidationBehavior<DeleteProjectCommand, Result>([new DeleteProjectCommandValidator()]);
+        var handlerCalled = false;
+
+        var response = await behavior.Handle(
+            new DeleteProjectCommand(Guid.NewGuid(), null),
+            _ =>
+            {
+                handlerCalled = true;
+                return Task.FromResult(Result.Success());
+            },
+            CancellationToken.None);
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(ErrorType.Validation, response.Error!.Type);
+        Assert.Equal("DeleteProjectCommand.ExpectedRowVersion", response.Error.Code);
+        Assert.Equal("If-Match is required.", response.Error.Message);
+        Assert.False(handlerCalled);
     }
 }

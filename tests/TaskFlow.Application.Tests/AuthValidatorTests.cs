@@ -24,7 +24,9 @@ public sealed class AuthValidatorTests
         Assert.False(validator.Validate(new ConfirmEmail { Email = email, Token = " " }).IsValid);
         Assert.False(validator.Validate(new ResetPassword
         {
-            Email = email, Token = new string('x', 4097), NewPassword = "Strong!Password1",
+            Email = email,
+            Token = new string('x', 4097),
+            NewPassword = "Strong!Password1",
         }).IsValid);
     }
 }
