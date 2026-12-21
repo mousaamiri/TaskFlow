@@ -1,4 +1,8 @@
-# TaskFlow API — فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
+# TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
+
+[فاز ۳: راه‌اندازی Identity، قرارداد API و وضعیت آزمون‌ها](docs/phase03-deliverables.fa.md)
+
+## فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
 
 این نسخه ایجاد، دریافت، فهرست، ویرایش و حذف پروژه را پیاده‌سازی می‌کند و هر عملیات را به یک
 Command/Query مستقل با Handler و Pipeline در لایهٔ Application تبدیل کرده است. احراز هویت و مدیریت
