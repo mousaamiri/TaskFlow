@@ -75,6 +75,23 @@ public class UnitOfWorkBehaviorTests
     }
 
     [Fact]
+    public async Task Handle_maps_a_concurrency_conflict_for_a_typed_result_without_invalid_cast()
+    {
+        _unitOfWork
+            .Setup(unitOfWork => unitOfWork.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ConcurrencyConflictException());
+
+        var response = await CreateSut<CreateProjectCommand, Result<Guid>>().Handle(
+            new CreateProjectCommand("A", null),
+            _ => Task.FromResult<Result<Guid>>(Guid.NewGuid()),
+            CancellationToken.None);
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(ErrorType.PreconditionFailed, response.Error!.Type);
+        Assert.Equal("project.version_mismatch", response.Error.Code);
+    }
+
+    [Fact]
     public async Task Handle_never_saves_a_query()
     {
         var response = await CreateSut<GetProjectsQuery, Result<PagedResult<ProjectDto>>>().Handle(

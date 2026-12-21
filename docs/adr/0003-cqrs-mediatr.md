@@ -4,6 +4,8 @@
 - **تاریخ:** ۲۰۲۶-۱۲-۲۰
 - **دامنه:** فاز ۰۲ (Clean Architecture و Use Caseها)
 
+> **به‌روزرسانی فاز ۳:** بخش اعتبارسنجی این تصمیم (عدم استفاده از FluentValidation و `IValidator<TRequest>` سفارشی) در فاز ۳ بازنگری شد. اکنون Validatorها از `AbstractValidator<T>` ارث می‌برند و `ValidationBehavior` روی FluentValidation کار می‌کند؛ جزئیات در [تحویلی‌های فاز ۳](../phase03-deliverables.fa.md).
+
 ## مسئله
 
 فاز ۰۱ همهٔ عملیات CRUD را در دو کلاس `ProjectService` و `ProjectQueries` جمع کرده بود و Controller

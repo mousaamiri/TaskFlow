@@ -1,11 +1,15 @@
-using TaskFlow.Application.Abstractions;
+using FluentValidation;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Projects.Commands.UpdateProject;
 
 /// <summary>Requires the row version the caller based the change on before the handler runs.</summary>
-public sealed class UpdateProjectCommandValidator : IValidator<UpdateProjectCommand>
+public sealed class UpdateProjectCommandValidator : AbstractValidator<UpdateProjectCommand>
 {
-    public IReadOnlyList<Error> Validate(UpdateProjectCommand request) =>
-        ProjectWritePreconditions.RequireRowVersion(request.ExpectedRowVersion) is { } error ? [error] : [];
+    public UpdateProjectCommandValidator()
+    {
+        RuleFor(command => command.ExpectedRowVersion)
+            .Must(rowVersion => ProjectWritePreconditions.RequireRowVersion(rowVersion) is null)
+            .WithError(ProjectWritePreconditions.MissingRowVersion);
+    }
 }

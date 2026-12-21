@@ -9,10 +9,13 @@ namespace TaskFlow.Application.Projects.Commands;
 /// </summary>
 internal static class ProjectWritePreconditions
 {
+    internal static readonly Error MissingRowVersion =
+        Error.PreconditionRequired("project.if_match.required", "If-Match is required.");
+
     /// <summary>Returns the failure for a missing If-Match row version, or null when it is present.</summary>
     internal static Error? RequireRowVersion(byte[]? expectedRowVersion) =>
         expectedRowVersion is null || expectedRowVersion.Length == 0
-            ? Error.PreconditionRequired("project.if_match.required", "If-Match is required.")
+            ? MissingRowVersion
             : null;
 
     /// <summary>

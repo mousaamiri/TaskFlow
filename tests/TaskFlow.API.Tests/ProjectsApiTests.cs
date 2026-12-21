@@ -8,7 +8,8 @@ using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests;
 
-public sealed class ProjectsApiTests(TaskFlowApiFactory factory) : IClassFixture<TaskFlowApiFactory>
+[Collection(SqlCollection.Name)]
+public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
