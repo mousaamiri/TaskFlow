@@ -7,8 +7,9 @@
 ## ۱. وضعیت کلی
 
 این فاز سه محور دارد: (۱) لایهٔ Identity برای حساب کاربری، (۲) بازنویسی اعتبارسنجی روی
-FluentValidation، و (۳) قرارداد HTTP حساب کاربری. بخشی از کار هنوز ناتمام است؛ در ادامه هر قابلیت
-به‌صراحت در یکی از چهار دستهٔ **پیاده‌سازی‌شده**، **آزمون‌شده**، **ناقص** و **پیاده‌سازی‌نشده** آمده است.
+FluentValidation، و (۳) قرارداد HTTP حساب کاربری. همهٔ اقلام دامنهٔ فاز ۳ پیاده‌سازی و آزمون شده‌اند؛
+قابلیت‌های امنیتی فازهای بعد (JWT، Refresh Token، مجوزدهی) مطابق نقشهٔ راه هنوز پیاده‌سازی نشده‌اند و
+در پایان همین بخش فهرست شده‌اند.
 
 ### پیاده‌سازی‌شده
 - موجودیت حساب `ApplicationUser` و پروفایل `UserProfile` با Invariantهای دامنه.
@@ -27,29 +28,33 @@ FluentValidation، و (۳) قرارداد HTTP حساب کاربری. بخشی �
 
 ### آزمون‌شده
 - ۲۴ تست `TaskFlow.Domain.Tests` (بدون SQL).
-- ۶۹ تست `TaskFlow.Application.Tests` (بدون SQL): شامل `ValidationBehaviorTests`، تست Validatorها،
-  `AuthValidatorTests`، `AuthHandlerTests`، `ResultTests`.
+- ۷۵ تست `TaskFlow.Application.Tests` (بدون SQL): شامل `ValidationBehaviorTests`، تست Validatorها،
+  `AuthValidatorTests`، `AuthHandlerTests`، `ResultTests` و `UnitOfWorkBehaviorTests`.
 - ۱۱ تست غیر-SQL در `TaskFlow.API.Tests`: `TestDatabaseGuardTests` (۱۰) و `OpenApiDocumentTests` (۱).
-- گردش کامل حساب کاربری در `AuthApiTests` روی SQL Server (نیازمند دیتابیس `TaskFlow_Tests`): ثبت‌نام،
-  ورود ناموفق/موفق، تأیید ایمیل، بازنشانی رمز، رد توکن تکراری و قفل حساب.
+- ۱۸ تست SQL در `TaskFlow.API.Tests` روی دیتابیس تازهٔ `TaskFlow_Tests` با Migration واقعی:
+  `ProjectsApiTests` (۱۴)، `AuthApiTests` (۱) و `MediatRRegistrationTests` (۳). گردش کامل حساب کاربری
+  شامل ثبت‌نام، ورود ناموفق/موفق، تأیید ایمیل، بازنشانی رمز، رد توکن تکراری و قفل حساب آزمون می‌شود.
 
-### ناقص
-- `ValidationBehavior` فیلد `failure.ErrorCode` را دور می‌ریزد و کد خطا را با الگوی
-  `"{RequestName}.{PropertyName}"` می‌سازد؛ بنابراین کدهای پایدار مستندشدهٔ `paging.offset.invalid`،
-  `paging.page_size.invalid` و `project.if_match.required` جای خود را به کدهایی مانند
-  `GetProjectsQuery.Offset` می‌دهند.
-- Validatorهای `UpdateProject` و `DeleteProject` هنگام نبود هدر `If-Match` خطای `ErrorType.Validation`
-  (پاسخ `400`) تولید می‌کنند، نه `428 PreconditionRequired` مستندشده در قرارداد فاز ۰۲.
-- Commandهای Auth از `ValidationBehavior` عبور نمی‌کنند؛ `AuthHandler` خودش با `AuthValidator` تزریق‌شده
-  شکل درخواست را بررسی می‌کند.
+### اصلاحات تکمیلی فاز ۳ (رفع نقص‌های قبلی)
+- `ValidationBehavior` کد خطای اعلام‌شده با `WithErrorCode` را حفظ می‌کند
+  (`paging.offset.invalid`، `paging.page_size.invalid`، `project.if_match.required`) و فقط برای کدهای
+  پیش‌فرض FluentValidation به الگوی `"{RequestName}.{PropertyName}"` برمی‌گردد.
+- نبود هدر `If-Match` در Update/Delete دوباره `428 PreconditionRequired` با کد
+  `project.if_match.required` می‌دهد؛ Validator خطای نوع‌دار را با `WithError`/`WithState` منتقل می‌کند.
+- Commandهای Auth از `ValidationBehavior` عبور می‌کنند؛ برای هر Command یک Validator مستقل
+  (`RegisterValidator`، `LoginValidator`، ...) ثبت شده و `AuthHandler` فقط به `IAccountService` واگذار می‌کند.
+- نسخه‌های بسته هم‌تراز شدند: `FluentValidation` و `FluentValidation.DependencyInjectionExtensions` هر دو
+  `12.2.0` و بسته‌های Microsoft `10.0.16`؛ `dotnet restore` و Audit بدون هشدار و بدون آسیب‌پذیری‌اند.
+- تست‌های SQL در یک Collection غیرموازی با یک Fixture مشترک اجرا می‌شوند تا Migration هم‌زمان روی یک
+  دیتابیس رخ ندهد.
 
-### پیاده‌سازی‌نشده
+### خارج از دامنهٔ فاز ۳ (فازهای بعد)
 - صدور JWT / Access Token: `login` فقط صحت اعتبارنامهٔ حساب فعال و تأییدشده را بررسی می‌کند و پاسخ
-  `204` می‌دهد؛ هیچ توکن یا نشستی ساخته نمی‌شود.
-- Refresh Token.
-- Logout و ابطال توکن.
-- مجوزدهی مبتنی بر نقش یا Permission روی Endpointها؛ نقش‌ها فقط seed شده‌اند و تخصیص یا بررسی نمی‌شوند.
-- Endpointهای محافظت‌شده (`[Authorize]`) و منابع دارای مالکیت.
+  `204` می‌دهد؛ هیچ توکن یا نشستی ساخته نمی‌شود (فاز ۴).
+- Refresh Token (فاز ۴).
+- Logout و ابطال توکن (فاز ۴).
+- مجوزدهی مبتنی بر نقش یا Permission روی Endpointها؛ نقش‌ها فقط seed شده‌اند و تخصیص یا بررسی نمی‌شوند (فاز ۶).
+- Endpointهای محافظت‌شده (`[Authorize]`) و منابع دارای مالکیت (فازهای ۶ و ۸).
 
 ## ۲. معماری اعتبارسنجی — FluentValidation
 
@@ -62,30 +67,32 @@ src/TaskFlow.Application/
                    IProjectReader, IProjectRepository, IUnitOfWork, IAccountService
   Behaviors/       ValidationBehavior<TRequest,TResponse>, UnitOfWorkBehavior<TRequest,TResponse>
   Common/          Result, Result<T>, Error, ErrorType
-  Auth/            AuthCommand.cs, AuthHandler.cs, AuthValidator.cs, Register/Login/ConfirmEmail/
+  Auth/            AuthCommand.cs، AuthHandler.cs، AuthValidators.cs، Register/Login/ConfirmEmail/
                    ResendConfirmation/ForgotPassword/ResetPassword
-  Projects/
-    Commands/      CreateProject/, UpdateProject/, DeleteProject/  (…Command.cs، …CommandHandler.cs، …CommandValidator.cs)
-    Queries/       GetProjectById/, GetProjects/                   (…Query.cs، …QueryHandler.cs، …QueryValidator.cs)
   ApplicationAssemblyReference.cs
   DependencyInjection.cs  (AddMediatR + دو Behavior + AddValidatorsFromAssembly)
 ```
 
-- **Validatorها** از `AbstractValidator<T>` ارث می‌برند: `DeleteProjectCommandValidator`،
-  `UpdateProjectCommandValidator`، `GetProjectsQueryValidator` و `AuthValidator`.
+- **Validatorها** از `AbstractValidator<T>` ارث می‌برند: `UpdateProjectCommandValidator`،
+  `DeleteProjectCommandValidator`، `GetProjectsQueryValidator` و شش Validator حساب کاربری
+  (`RegisterValidator`، `LoginValidator`، `ConfirmEmailValidator`، `ResendConfirmationValidator`،
+  `ForgotPasswordValidator`، `ResetPasswordValidator`).
 - **`ValidationBehavior<TRequest,TResponse>`** اکنون `IEnumerable<FluentValidation.IValidator<TRequest>>`
   را تزریق می‌کند. برای هر درخواست، همهٔ Validatorها را به‌صورت موازی با `Task.WhenAll` و
-  `ValidateAsync` اجرا می‌کند. هر خطا به `Error.Validation(code: "{RequestName}.{PropertyName}",
-  message: failure.ErrorMessage)` نگاشت می‌شود، کدها با `DistinctBy` یکتا می‌شوند و در صورت وجود خطا،
-  Pipeline با اولین خطا از طریق کمکی‌های ایستای جدید `Result.WithErrors` و `Result<T>.WithErrors`
-  کوتاه می‌شود. درخواستی که هیچ Validatorی ندارد بدون اعتبارسنجی مستقیم به Handler می‌رود.
+  `ValidateAsync` اجرا می‌کند. اولین خطا با `Result.Failed<TResponse>` به نتیجهٔ ناموفق تبدیل می‌شود:
+  - اگر Validator خطای نوع‌دار را با `WithState` (کمکی `WithError`) همراه کرده باشد، همان `Error` با نوع
+    خودش (مثلاً `PreconditionRequired` برای `428`) برگردانده می‌شود.
+  - وگرنه `Error.Validation` با کد اعلام‌شده در `WithErrorCode` ساخته می‌شود؛ فقط کدهای پیش‌فرض
+    FluentValidation (نام PropertyValidator مانند `NotEmptyValidator`) به `"{RequestName}.{PropertyName}"`
+    تبدیل می‌شوند.
+  درخواستی که هیچ Validatorی ندارد بدون اعتبارسنجی مستقیم به Handler می‌رود.
 - **ثبت در DI** (`TaskFlow.Application.DependencyInjection.AddApplication`):
-  `services.AddScoped<Auth.AuthValidator>()` و
   `services.AddValidatorsFromAssembly(ApplicationAssemblyReference.Assembly, includeInternalTypes: true)`
   (از `FluentValidation.DependencyInjectionExtensions`). MediatR همچنان دو Behavior باز را به همین
   ترتیب ثبت می‌کند: `UnitOfWorkBehavior` سپس `ValidationBehavior`.
-- **Auth**: `AuthHandler` شکل درخواست را خودش با `AuthValidator` تزریق‌شده بررسی می‌کند (خطای
-  `auth.invalid_request`). Commandهای Auth از `ValidationBehavior` عبور نمی‌کنند.
+- **Auth**: همهٔ Commandهای Auth از `ValidationBehavior` عبور می‌کنند و قواعد مشترک در
+  `AuthValidationRules` با کد `auth.invalid_request` تعریف شده‌اند. `AuthHandler` فقط Request را به
+  `IAccountService` واگذار می‌کند.
 
 ## ۳. اجرا
 
@@ -102,8 +109,9 @@ dotnet ef database update --project src/TaskFlow.Infrastructure --startup-projec
 dotnet test TaskFlow.sln --no-build
 ```
 
-> توجه: در وضعیت فعلی شاخهٔ کاری، `dotnet restore` به دلیل ناسازگاری نسخهٔ بسته‌ها شکست می‌خورد
-> (بخش «محدودیت‌ها» را ببینید). پیش از build، آن ناسازگاری باید در `Directory.Packages.props` برطرف شود.
+> نسخه‌های بسته هم‌تراز شده‌اند (`FluentValidation` و `FluentValidation.DependencyInjectionExtensions`
+> هر دو `12.2.0` و بسته‌های Microsoft `10.0.16`)، بنابراین `dotnet restore` و `dotnet build` با
+> `TreatWarningsAsErrors` بدون هشدار موفق می‌شوند.
 
 برای ایمیل، `Smtp:Host`، `Smtp:Port` (پیش‌فرض ۵۸۷)، `Smtp:Username`، `Smtp:Password` و `Smtp:From` را در
 User Secrets یا متغیرهای محیطی با جداکنندهٔ `__` تنظیم کنید. سرور باید STARTTLS داشته باشد. کلیدهای
@@ -128,9 +136,11 @@ Data Protection باید پایدار، محافظت‌شده و بین نمون
 نمونه `429` است. پشت پروکسی، IP واقعی را فقط از پروکسی مورد اعتماد دریافت کنید. ارسال هم‌زمان SMTP
 ممکن است زمان پاسخ را متفاوت کند؛ پاسخ یکسان به معنی زمان پاسخ یکسان نیست.
 
-خطاها با `application/problem+json`، کد پایدار `code` و شناسهٔ `traceId` گزارش می‌شوند. توجه: خطاهای
-اعتبارسنجی FluentValidation با کد `"{RequestName}.{PropertyName}"` و وضعیت `400` برمی‌گردند (بخش
-«محدودیت‌ها»).
+خطاها با `application/problem+json`، کد پایدار `code` و شناسهٔ `traceId` گزارش می‌شوند. کدهای اعلام‌شده
+توسط Validatorها (مانند `paging.offset.invalid`، `paging.page_size.invalid` و
+`project.if_match.required`) حفظ می‌شوند؛ کدهای پیش‌فرض FluentValidation به الگوی
+`"{RequestName}.{PropertyName}"` تبدیل می‌شوند و خطای نامعتبر Auth همیشه `auth.invalid_request` است.
+نبود `If-Match` در Update/Delete پاسخ `428 PreconditionRequired` با کد `project.if_match.required` است.
 
 ## ۵. احراز هویت و مجوزدهی — وضعیت واقعی
 
@@ -154,37 +164,43 @@ Data Protection باید پایدار، محافظت‌شده و بین نمون
 | پروژه | تعداد | نیاز به SQL | پوشش |
 |---|---|---|---|
 | `tests/TaskFlow.Domain.Tests` | ۲۴ | ندارد | `Project`، `ProjectName`، `UserProfile` |
-| `tests/TaskFlow.Application.Tests` | ۶۹ | ندارد | Handlerها، `ValidationBehavior`، Validatorها، `AuthValidator`، `AuthHandler`، `Result`، `UnitOfWorkBehavior` |
+| `tests/TaskFlow.Application.Tests` | ۷۵ | ندارد | Handlerها، `ValidationBehavior`، Validatorها، `AuthValidators`، `AuthHandler`، `Result`، `UnitOfWorkBehavior` |
 | `tests/TaskFlow.API.Tests` (غیر-SQL) | ۱۱ | ندارد | `TestDatabaseGuardTests` (۱۰)، `OpenApiDocumentTests` (۱) |
 | `tests/TaskFlow.API.Tests` (SQL) | ۱۸ | دارد (`TaskFlow_Tests`) | `ProjectsApiTests` (۱۴)، `AuthApiTests` (۱)، `MediatRRegistrationTests` (۳) |
 
-`MediatRRegistrationTests` تأیید می‌کند که `ISender`، همهٔ Handlerها، دو Behavior و Validatorهای
-FluentValidation در Composition Root ثبت شده‌اند.
+همهٔ تست‌های SQL در Collection واحد `SqlCollection` با یک `TaskFlowApiFactory` مشترک و
+`DisableParallelization = true` اجرا می‌شوند تا Migrationها با هم رقابت نکنند. `MediatRRegistrationTests`
+تأیید می‌کند که `ISender`، همهٔ Handlerها، دو Behavior و Validatorهای FluentValidation (شامل شش
+Validator حساب کاربری) در Composition Root ثبت شده‌اند.
 
 ## ۷. شواهد اعتبارسنجی
 
-در یک کپی ایزوله (با هم‌ترازکردن نسخهٔ بسته و غیرفعال‌کردن NuGetAudit) این نتایج به‌دست آمد:
+اجرا در مخزن اصلی روی SDK `10.0.405`:
 
-- `TaskFlow.Domain.Tests`: ۲۴ از ۲۴ پاس.
-- `TaskFlow.Application.Tests`: ۶۹ از ۶۹ پاس.
-- `TaskFlow.API.Tests` غیر-SQL: ۱۱ از ۱۱ پاس (`OpenApiDocumentTests` نیازمند غیرفعال‌کردن ارائه‌دهندهٔ
-  Windows EventLog به دلیل محدودیت Sandbox بود).
+- `dotnet restore TaskFlow.sln`: موفق، بدون هشدار Audit.
+- `dotnet build TaskFlow.sln -c Release --no-restore`: موفق، ۰ Warning و ۰ Error.
+- `dotnet test TaskFlow.sln -c Release --no-build`:
+  - `TaskFlow.Domain.Tests`: ۲۴ از ۲۴ پاس.
+  - `TaskFlow.Application.Tests`: ۷۵ از ۷۵ پاس.
+  - `TaskFlow.API.Tests`: ۲۹ از ۲۹ پاس (۱۱ غیر-SQL و ۱۸ SQL).
+- `dotnet format TaskFlow.sln --verify-no-changes --no-restore`: موفق.
+- `dotnet package list --project TaskFlow.sln --vulnerable --include-transitive`: بدون آسیب‌پذیری.
+- تست‌های SQL روی دیتابیس اختصاصی و تازهٔ `TaskFlow_Tests` در LocalDB با اجرای واقعی هر دو Migration
+  (`InitialProjects` و `AddIdentity`) اجرا شدند.
 
-آزمون‌های یکپارچهٔ SQL Server در این محیط **اجرا نشدند** (SQL Server/LocalDB در دسترس نبود). این نتایج
-جایگزین اجرای Migration و تست‌های SQL Server یا بررسی تحویل واقعی ایمیل با SMTP نیست.
+تحویل واقعی ایمیل با SMTP واقعی در این محیط بررسی نشده است؛ تست یکپارچه `IAccountMail` را با نمونهٔ
+تستی جایگزین می‌کند.
 
-## ۸. محدودیت‌ها و نقص‌های شناخته‌شدهٔ تولید
+## ۸. وضعیت نقص‌های قبلی و محدودیت باقی‌مانده
 
-این موارد در کد تولیدی وجود دارند و در این بازآرایی **اصلاح نشدند**؛ برای رفع آن‌ها تصمیم جداگانه لازم است:
+نقص‌های گزارش‌شدهٔ قبلی همگی برطرف و با تست پوشش داده شدند:
 
-1. **شکست NuGet (NU1109):** `Directory.Packages.props` نسخهٔ `FluentValidation` را `12.1.1` ثابت کرده،
-   اما `FluentValidation.DependencyInjectionExtensions` نسخهٔ `12.2.0` به `FluentValidation >= 12.2.0`
-   نیاز دارد؛ بنابراین `dotnet restore` در مخزن شکست می‌خورد.
-2. **هشدارهای Audit (NU1902/NU1903):** روی `Microsoft.AspNetCore.Identity.EntityFrameworkCore` و
-   `Microsoft.Extensions.Identity.Core` نسخهٔ `10.0.14`، که زیر `TreatWarningsAsErrors` به خطا تبدیل می‌شوند.
-3. **از دست رفتن کد خطا:** `ValidationBehavior` فیلد `failure.ErrorCode` را دور می‌ریزد؛ کدهای پایدار
-   مستندشده (`paging.offset.invalid`، `paging.page_size.invalid`، `project.if_match.required`) با
-   `"{RequestName}.{PropertyName}"` جایگزین می‌شوند.
-4. **وضعیت `If-Match`:** نبود هدر در Update/Delete اکنون `400` می‌دهد، نه `428 PreconditionRequired`.
-5. **آزمون‌های SQL Server:** در این محیط اجرا نشدند.
-6. **تحویل واقعی ایمیل:** با SMTP واقعی تأیید نشده است.
+1. **NuGet (NU1109):** نسخهٔ `FluentValidation` به `12.2.0` هم‌تراز شد و `restore` موفق است.
+2. **Audit (NU1902/NU1903):** بسته‌های Microsoft به `10.0.16` ارتقا یافتند؛ Audit بدون هشدار و بدون
+   آسیب‌پذیری است.
+3. **کد خطا:** `ValidationBehavior` کد اعلام‌شده را حفظ می‌کند و تست‌های واحد و یکپارچه آن را تأیید می‌کنند.
+4. **`If-Match`:** نبود هدر در Update/Delete پاسخ `428` با کد `project.if_match.required` می‌دهد.
+5. **آزمون‌های SQL Server:** اجرا شدند و هر ۱۸ تست SQL پاس شدند.
+6. **اعتبارسنجی Auth:** Commandهای Auth از `ValidationBehavior` عبور می‌کنند و `AuthHandler` فقط واگذارکننده است.
+
+تنها محدودیت محیطی باقی‌مانده، تأیید تحویل واقعی ایمیل با یک سرور SMTP واقعی است.
