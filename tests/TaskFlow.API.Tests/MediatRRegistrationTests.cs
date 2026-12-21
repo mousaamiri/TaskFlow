@@ -1,7 +1,8 @@
+using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
-using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Auth;
 using TaskFlow.Application.Behaviors;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Contracts;
@@ -33,6 +34,13 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory) : IClas
         Assert.NotNull(provider.GetService<IRequestHandler<DeleteProjectCommand, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<GetProjectByIdQuery, Result<ProjectDto>>>());
         Assert.NotNull(provider.GetService<IRequestHandler<GetProjectsQuery, Result<PagedResult<ProjectDto>>>>());
+
+        Assert.NotNull(provider.GetService<IRequestHandler<Register, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ConfirmEmail, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ResendConfirmation, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ForgotPassword, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ResetPassword, Result>>());
     }
 
     [Fact]
@@ -57,5 +65,6 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory) : IClas
         Assert.IsType<UpdateProjectCommandValidator>(provider.GetRequiredService<IValidator<UpdateProjectCommand>>());
         Assert.IsType<DeleteProjectCommandValidator>(provider.GetRequiredService<IValidator<DeleteProjectCommand>>());
         Assert.IsType<GetProjectsQueryValidator>(provider.GetRequiredService<IValidator<GetProjectsQuery>>());
+        Assert.IsType<AuthValidator>(provider.GetRequiredService<IValidator<AuthCommand>>());
     }
 }
