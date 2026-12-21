@@ -4,6 +4,8 @@
 تصمیم معماری `docs/adr/0003-cqrs-mediatr.md` و مرجع تکلیف `TaskFlow Internship Project Brief.pdf` است.
 قابلیت‌های فازهای بعد (Identity، JWT، Claims، RBAC، Policy، Refresh Token) پیاده‌سازی نشده‌اند.
 
+> **به‌روزرسانی فاز ۳:** معماری اعتبارسنجی این سند (`IValidator<TRequest>` سفارشی) در فاز ۳ با FluentValidation (`AbstractValidator<T>`) جایگزین شد؛ وضعیت فعلی در [تحویلی‌های فاز ۳](phase03-deliverables.fa.md) آمده است.
+
 ## ۱. اهداف فاز و وضعیت آن‌ها
 
 | هدف بریف | وضعیت | شاهد در سورس |
