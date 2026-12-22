@@ -7,8 +7,10 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
+using TaskFlow.Application.Rbac;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
+using TaskFlow.Infrastructure.Rbac;
 using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.Infrastructure;
@@ -88,6 +90,21 @@ public static class DependencyInjection
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+        var maxGrantLifetimeDays = configuration.GetValue<int?>("Rbac:MaxGrantLifetimeDays")
+            ?? RbacOptions.DefaultMaxGrantLifetimeDays;
+        if (maxGrantLifetimeDays < RbacOptions.MinMaxGrantLifetimeDays
+            || maxGrantLifetimeDays > RbacOptions.MaxMaxGrantLifetimeDays)
+        {
+            throw new InvalidOperationException(
+                $"Rbac:MaxGrantLifetimeDays must be between {RbacOptions.MinMaxGrantLifetimeDays} and {RbacOptions.MaxMaxGrantLifetimeDays}.");
+        }
+
+        services.AddSingleton(new RbacOptions(maxGrantLifetimeDays));
+        services.AddScoped<IPermissionService, PermissionService>();
+        services.AddScoped<IRbacStore, RbacStore>();
+        services.AddScoped<IRbacBootstrap, RbacBootstrap>();
+        services.AddSingleton<IPrivilegedAssurance, DenyAllPrivilegedAssurance>();
 
         return services;
     }

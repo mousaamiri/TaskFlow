@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 using TaskFlow.API.Common;
@@ -15,6 +16,7 @@ namespace TaskFlow.API.Controllers;
 
 [ApiController]
 [Route("api/projects")]
+[Authorize]
 public sealed class ProjectsController(ISender sender) : ControllerBase
 {
     [HttpPost]

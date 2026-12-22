@@ -18,3 +18,5 @@ public sealed record MeResponse(
 }
 
 public sealed record MeClaimResponse(string Type, string Value);
+
+public sealed record MePermissionsResponse(IReadOnlyList<string> Permissions);

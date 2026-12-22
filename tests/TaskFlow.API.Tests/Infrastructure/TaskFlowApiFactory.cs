@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TaskFlow.Application.Rbac;
+using TaskFlow.Domain.Rbac;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests.Infrastructure;
@@ -51,11 +53,39 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
             await db.Database.MigrateAsync();
             TestDatabaseGuard.ValidateDatabase(connection.Database);
             await db.Projects.ExecuteDeleteAsync();
+            await ResetRbacDefaultsAsync(db);
         }
         finally
         {
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    /// <summary>
+    /// Restores the default role-to-permission mapping and clears exceptional grants so RBAC tests start from
+    /// the seeded baseline. User role assignments are left alone because tests use uniquely identified users.
+    /// </summary>
+    public async Task ResetRbacDefaultsAsync()
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+        await ResetRbacDefaultsAsync(db);
+    }
+
+    private static async Task ResetRbacDefaultsAsync(TaskFlowDbContext db)
+    {
+        await db.UserPermissions.ExecuteDeleteAsync();
+        await db.RolePermissions.ExecuteDeleteAsync();
+        foreach (var role in RbacCatalog.Roles)
+        {
+            foreach (var code in RbacCatalog.CeilingFor(role.Name))
+            {
+                RbacCatalog.TryGetPermission(code, out var permission);
+                db.RolePermissions.Add(new RolePermission(role.Id, permission.Id));
+            }
+        }
+
+        await db.SaveChangesAsync();
     }
 
     private static async Task<bool> HasStaleMigrationHistoryAsync(TaskFlowDbContext db)

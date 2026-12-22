@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Rbac;
 
 namespace TaskFlow.Application.Projects.Commands.UpdateProject;
 
@@ -6,6 +7,7 @@ namespace TaskFlow.Application.Projects.Commands.UpdateProject;
 /// Replaces a project's editable fields. The expected row version is the value the API read from the
 /// If-Match header, so the write can be rejected when someone else changed the row first.
 /// </summary>
+[RequiresPermission(PermissionCodes.ProjectsUpdate)]
 public sealed record UpdateProjectCommand(
     Guid Id,
     string? Name,

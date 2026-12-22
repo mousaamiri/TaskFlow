@@ -1,0 +1,139 @@
+@baseUrl = http://localhost:5025
+@email = demo-admin@example.com
+@password = Str0ng!Passw0rd
+@accessToken = <paste-access-token-from-login>
+@targetUserId = <target-user-guid>
+@grantId = <grant-guid>
+
+# Deterministic seed role ids (see RbacCatalog):
+@superAdminRoleId = 00000001-0000-0000-0000-000000000000
+@adminRoleId = 00000002-0000-0000-0000-000000000000
+@projectManagerRoleId = 00000003-0000-0000-0000-000000000000
+@teamLeaderRoleId = 00000004-0000-0000-0000-000000000000
+@employeeRoleId = 00000005-0000-0000-0000-000000000000
+@viewerRoleId = 00000006-0000-0000-0000-000000000000
+
+# Phase 06 — RBAC demo (sanitized; no real tokens, passwords or secrets).
+# Prerequisites:
+# 1. The API is running in Development with a valid JWT signing key and a migrated database.
+# 2. A confirmed account exists and SuperAdmin was bootstrapped once via CLI:
+#      dotnet run --project src/TaskFlow.API -c Release --no-build -- --bootstrap-superadmin demo-admin@example.com
+# 3. Swagger security scheme is HTTP Bearer (JwtBearer). In Swagger UI click Authorize and paste the raw
+#    access token (no "Bearer " prefix needed there); in this file use "Authorization: Bearer {{accessToken}}".
+# 4. The admin account holds the SuperAdmin role (or Admin for ordinary-only operations).
+#
+# Read-only SQL inspection (never select PasswordHash, SecurityStamp, ConcurrencyStamp, tokens or keys):
+#   SELECT r.Name AS RoleName, p.Code AS PermissionCode
+#   FROM RolePermissions rp JOIN AspNetRoles r ON r.Id = rp.RoleId JOIN Permissions p ON p.Id = rp.PermissionId
+#   ORDER BY r.Name, p.Code;
+#   SELECT u.Email, p.Code, up.ExpiresAtUtc, up.RevokedAtUtc
+#   FROM UserPermissions up JOIN AspNetUsers u ON u.Id = up.UserId JOIN Permissions p ON p.Id = up.PermissionId
+#   ORDER BY up.GrantedAtUtc DESC;
+
+### Login (200, body { accessToken, tokenType: "Bearer", expiresAtUtc })
+# Copy "accessToken" into @accessToken above.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Current effective global permissions (200, body { permissions: [...] })
+# Distinct from the snapshot roles/claims returned by GET /api/me.
+GET {{baseUrl}}/api/me/permissions
+Authorization: Bearer {{accessToken}}
+
+### Roles catalog (200; requires Rbac.Read)
+GET {{baseUrl}}/api/admin/roles
+Authorization: Bearer {{accessToken}}
+
+### Permissions catalog (200; requires Rbac.Read)
+GET {{baseUrl}}/api/admin/permissions
+Authorization: Bearer {{accessToken}}
+
+### Role permissions for Viewer (200; only codes within the Viewer ceiling)
+GET {{baseUrl}}/api/admin/roles/{{viewerRoleId}}/permissions
+Authorization: Bearer {{accessToken}}
+
+### Narrow Viewer mapping: remove Projects.Read (204; requires RolePermissions.Manage)
+DELETE {{baseUrl}}/api/admin/roles/{{viewerRoleId}}/permissions/Projects.Read
+Authorization: Bearer {{accessToken}}
+
+### Restore Viewer mapping: add Projects.Read (204)
+PUT {{baseUrl}}/api/admin/roles/{{viewerRoleId}}/permissions/Projects.Read
+Authorization: Bearer {{accessToken}}
+
+### Widen beyond ceiling: add Projects.Create to Viewer (403, code = role_permission.outside_ceiling)
+PUT {{baseUrl}}/api/admin/roles/{{viewerRoleId}}/permissions/Projects.Create
+Authorization: Bearer {{accessToken}}
+
+### Edit a privileged role mapping (403, code = rbac.role_protected)
+PUT {{baseUrl}}/api/admin/roles/{{adminRoleId}}/permissions/Rbac.Read
+Authorization: Bearer {{accessToken}}
+
+### Target user roles (200; target must be in scope, otherwise 404)
+GET {{baseUrl}}/api/admin/users/{{targetUserId}}/roles
+Authorization: Bearer {{accessToken}}
+
+### Target user effective permissions (200; target must be in scope, otherwise 404)
+GET {{baseUrl}}/api/admin/users/{{targetUserId}}/permissions
+Authorization: Bearer {{accessToken}}
+
+### Assign ordinary role Employee (204; requires Roles.Assign; not self)
+PUT {{baseUrl}}/api/admin/users/{{targetUserId}}/roles/{{employeeRoleId}}
+Authorization: Bearer {{accessToken}}
+
+### Remove ordinary role Employee (204)
+DELETE {{baseUrl}}/api/admin/users/{{targetUserId}}/roles/{{employeeRoleId}}
+Authorization: Bearer {{accessToken}}
+
+### Assign privileged role Admin (403 in production: step-up not available in Phase 06)
+# Requires Roles.AssignPrivileged AND verified step-up. Phase 06 production assurance always denies.
+PUT {{baseUrl}}/api/admin/users/{{targetUserId}}/roles/{{adminRoleId}}
+Authorization: Bearer {{accessToken}}
+
+### Self role change (403, code = rbac.self_operation)
+PUT {{baseUrl}}/api/admin/users/<your-own-user-guid>/roles/{{viewerRoleId}}
+Authorization: Bearer {{accessToken}}
+
+### Create a time-limited business grant (403 in production: step-up not available in Phase 06)
+# Requires Grants.Manage AND verified step-up. expiresAtUtc must be UTC (offset 0), strictly in the future
+# and within Rbac:MaxGrantLifetimeDays (default 30). Administrative codes are rejected.
+# Full grant lifecycle (create/expire/revoke/renew) is exercised by RbacGrantApiTests with a test-only
+# step-up adapter; production keeps the deny-all assurance until Phase 10.
+POST {{baseUrl}}/api/admin/users/{{targetUserId}}/grants
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "permissionCode": "Projects.Create",
+  "reason": "Temporary project creation for a short assignment",
+  "expiresAtUtc": "2030-01-01T00:00:00Z"
+}
+
+### List target grants (403 in production until step-up exists)
+GET {{baseUrl}}/api/admin/users/{{targetUserId}}/grants
+Authorization: Bearer {{accessToken}}
+
+### Revoke a grant (403 in production until step-up exists)
+DELETE {{baseUrl}}/api/admin/users/{{targetUserId}}/grants/{{grantId}}
+Authorization: Bearer {{accessToken}}
+
+### Projects: without token (401, application/problem+json, code = auth.unauthorized)
+GET {{baseUrl}}/api/projects
+
+### Projects: authenticated but no permission (403, code = permission.denied)
+GET {{baseUrl}}/api/projects
+Authorization: Bearer {{accessToken}}
+
+### Projects: create (201 with ProjectManager/Projects.Create; 403 without)
+POST {{baseUrl}}/api/projects
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "name": "RBAC demo project",
+  "description": "Created by an authorized principal"
+}

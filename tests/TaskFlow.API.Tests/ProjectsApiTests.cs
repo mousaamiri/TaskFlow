@@ -13,7 +13,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private HttpClient CreateClient() => factory.CreateClient();
+    private Task<HttpClient> CreateClientAsync() =>
+        TestUsers.CreateAuthorizedClientAsync(factory, "ProjectManager");
 
     private async Task<int> CountProjectsAsync()
     {
@@ -28,7 +29,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Full_lifecycle_create_get_update_delete()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         // Create
         var createResponse = await client.PostAsJsonAsync(
@@ -112,7 +113,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     public async Task Create_with_blank_name_returns_400_problem_without_persisting()
     {
         var before = await CountProjectsAsync();
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.PostAsJsonAsync("/api/projects", new { name = "   ", description = (string?)null });
 
@@ -129,7 +130,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Create_without_body_returns_400_problem()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/projects")
         {
             Content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json"),
@@ -146,7 +147,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Get_unknown_project_returns_404_problem()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.GetAsync($"/api/projects/{Guid.NewGuid()}");
 
@@ -161,7 +162,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Update_without_if_match_returns_428()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         var create = await client.PostAsJsonAsync("/api/projects", new { name = "NoHeader", description = (string?)null });
         var id = (await ReadJsonAsync(create)).GetProperty("id").GetGuid();
 
@@ -176,7 +177,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_rejects_paging_outside_contract()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.GetAsync("/api/projects?offset=0&pageSize=101");
 
@@ -188,7 +189,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_rejects_negative_offset_with_400_problem()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.GetAsync("/api/projects?offset=-1&pageSize=100");
 
@@ -202,7 +203,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_accepts_maximum_offset()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.GetAsync("/api/projects?offset=2147483647&pageSize=100");
 
@@ -236,7 +237,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Delete_with_stale_etag_returns_412_and_keeps_record()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         var (id, staleEtag) = await CreateAndReadETagAsync(client);
 
         // Change the row so the earlier ETag becomes stale.
@@ -260,7 +261,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Put_with_invalid_if_match_returns_400_problem()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         var (id, _) = await CreateAndReadETagAsync(client);
 
         var response = await client.SendAsync(ProjectApiClient.PutJson(
@@ -279,7 +280,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Delete_with_invalid_if_match_returns_400_problem_and_keeps_record()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         var (id, _) = await CreateAndReadETagAsync(client);
 
         var response = await client.SendAsync(ProjectApiClient.Delete($"/api/projects/{id}", "%%%not-base64%%%"));
@@ -294,7 +295,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Put_on_non_existing_project_returns_404_problem()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         var missingId = Guid.NewGuid();
 
         var response = await client.SendAsync(ProjectApiClient.PutJson(
@@ -312,7 +313,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_skips_exactly_one_record_for_offset_one()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
         await CreateAndReadETagAsync(client);
         await CreateAndReadETagAsync(client);
         var first = await ReadJsonAsync(await client.GetAsync("/api/projects?offset=0&pageSize=2"));
@@ -326,7 +327,7 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_uses_default_page_size_of_20()
     {
-        using var client = CreateClient();
+        using var client = await CreateClientAsync();
 
         var response = await client.GetAsync("/api/projects");
 

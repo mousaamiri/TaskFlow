@@ -14,6 +14,9 @@ using TaskFlow.Application.Projects.Commands.DeleteProject;
 using TaskFlow.Application.Projects.Commands.UpdateProject;
 using TaskFlow.Application.Projects.Queries.GetProjectById;
 using TaskFlow.Application.Projects.Queries.GetProjects;
+using TaskFlow.Application.Rbac;
+using TaskFlow.Application.Rbac.Commands;
+using TaskFlow.Application.Rbac.Queries;
 using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.API.Tests;
@@ -48,9 +51,26 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<ResetPassword, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<GetCurrentUserQuery, Result<CurrentUserDto>>>());
 
+        Assert.NotNull(provider.GetService<IRequestHandler<GetRolesQuery, Result<IReadOnlyList<RoleDto>>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetPermissionsQuery, Result<IReadOnlyList<PermissionDto>>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetRolePermissionsQuery, Result<RolePermissionsDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetUserRolesQuery, Result<UserRolesDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetUserPermissionsQuery, Result<UserPermissionsDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetUserGrantsQuery, Result<UserGrantsDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetCurrentUserPermissionsQuery, Result<IReadOnlyList<string>>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<AddRolePermissionCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<RemoveRolePermissionCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<AssignRoleCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<RemoveRoleCommand, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<CreateGrantCommand, Result<GrantDto>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<RevokeGrantCommand, Result>>());
+
         Assert.NotNull(provider.GetService<ITokenService>());
         Assert.NotNull(provider.GetService<IUserClaimsProvider>());
         Assert.NotNull(provider.GetService<ICurrentUser>());
+        Assert.NotNull(provider.GetService<IPermissionService>());
+        Assert.NotNull(provider.GetService<IRbacStore>());
+        Assert.NotNull(provider.GetService<IPrivilegedAssurance>());
         Assert.NotNull(provider.GetService<IValidateOptions<JwtOptions>>());
         var jwtOptions = provider.GetRequiredService<IOptions<JwtOptions>>();
         Assert.Equal(JwtTestConfiguration.Issuer, jwtOptions.Value.Issuer);
@@ -65,8 +85,9 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
 
         var behaviors = provider.GetServices<IPipelineBehavior<CreateProjectCommand, Result<Guid>>>().ToArray();
 
-        Assert.Equal(2, behaviors.Length);
+        Assert.Equal(3, behaviors.Length);
         Assert.Contains(behaviors, behavior => behavior is UnitOfWorkBehavior<CreateProjectCommand, Result<Guid>>);
+        Assert.Contains(behaviors, behavior => behavior is AuthorizationBehavior<CreateProjectCommand, Result<Guid>>);
         Assert.Contains(behaviors, behavior => behavior is ValidationBehavior<CreateProjectCommand, Result<Guid>>);
     }
 

@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۶: RBAC، نقش‌ها، Permissionها، نگاشت نقش و Grant موقت](docs/phase06-deliverables.fa.md)
+
 [فاز ۵: Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md)
 
 [فاز ۴: صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
@@ -113,6 +115,20 @@ src/TaskFlow.Infrastructure/Security/
 [تحویلی‌های فاز ۵](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸](docs/adr/0008-claims-and-current-user.md)
 آمده است.
 
+## فاز ۶ — RBAC، نقش‌ها، Permissionها و Grant موقت
+
+فاز ۶ کنترل دسترسی مبتنی بر نقش را با شش نقش مدیریتی (`SuperAdmin`، `Admin`، `ProjectManager`،
+`TeamLeader`، `Employee`، `Viewer`)، کاتالوگ ۱۵ Permission پایدار، نگاشت `RolePermission` با سقف
+تغییرناپذیر هر نقش و Grant موقت `UserPermission` پیاده‌سازی می‌کند. تصمیم دسترسی در مرز Application با
+`[RequiresPermission]` و `AuthorizationBehavior` و از **وضعیت زندهٔ پایگاه‌داده** گرفته می‌شود؛ نقش‌ها و
+Claimهای داخل JWT هرگز مبنای مجوز نیستند. `/api/projects` اکنون احراز هویت و Permission لازم دارد و
+`GET /api/me/permissions` قابلیت‌های سراسری فعلی کاربر را برمی‌گرداند. مسیرهای مدیریتی زیر `/api/admin`
+قرار دارند و همه با `[Authorize]` محافظت می‌شوند. Migration جدید `AddRbac` جدول‌های `Permissions`،
+`RolePermissions` و `UserPermissions` را می‌سازد و کاتالوگ و نگاشت‌های پیش‌فرض را seed می‌کند. Bootstrap
+یک‌بارهٔ `SuperAdmin` فقط از طریق CLI و برای حساب تأییدشدهٔ موجود انجام می‌شود. جزئیات، ماتریس نقش‌ها،
+نمودارها و دموی دستی در [تحویلی‌های فاز ۶](docs/phase06-deliverables.fa.md) و
+[تصمیم ۰۰۰۹](docs/adr/0009-rbac-roles-permissions-grants.md) آمده است.
+
 ## پیش‌نیازها
 
 - SDK نسخهٔ `10.0.405` یا patch جدیدتر در همان باند `10.0.4xx` مطابق `global.json`؛ هدف `net10.0` و C# 14.
@@ -124,6 +140,8 @@ src/TaskFlow.Infrastructure/Security/
   در مخزن نیستند.
 - فرستندهٔ SMTP برای ایمیل تأیید و بازنشانی رمز: بخش `Smtp` (`Host`، `Port` پیش‌فرض ۵۸۷، `Username`، `Password`، `From`) در User Secrets یا متغیر محیطی؛ بدون آن توکن تأیید ایمیل ارسال نمی‌شود.
 - Moq نسخهٔ `4.21.0` (BSD-3-Clause) فقط برای تست‌های لایهٔ Application؛ هیچ وابستگی زمان اجرا اضافه نمی‌کند.
+- پیکربندی RBAC: کلید غیرحساس `Rbac:MaxGrantLifetimeDays` (پیش‌فرض ۳۰، بازهٔ مجاز ۱ تا ۳۶۵) در `appsettings.json`
+  یا متغیر محیطی `Rbac__MaxGrantLifetimeDays`. فاز ۶ هیچ بستهٔ NuGet جدیدی اضافه نکرده است.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 
 ## اجرای محلی از ریشهٔ solution
@@ -181,8 +199,32 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
    `{ "userId": "...", "userName": "...", "isAuthenticated": true, "roles": [...], "claims": [...] }` است
    (جزئیات در فاز ۵). بدون توکن یا با توکن نامعتبر/منقضی/دست‌کاری‌شده `401` با
    `application/problem+json` و کد `auth.unauthorized` می‌گیرید.
-4. `/api/projects` و بقیهٔ مسیرهای `/api/auth` همچنان عمومی‌اند. نمونهٔ کامل درخواست‌ها (شامل سناریوهای
-   منفی) در [docs/requests/auth.http](docs/requests/auth.http) است.
+4. از فاز ۶ مسیرهای `/api/projects` احراز هویت و Permission لازم دارند: بدون توکن `401` و با توکن معتبرِ
+   بدون دسترسی `403` برمی‌گردد. مسیرهای `/api/auth` همچنان عمومی‌اند. نمونهٔ کامل درخواست‌ها (شامل
+   سناریوهای منفی) در [docs/requests/auth.http](docs/requests/auth.http) است.
+
+## دموی RBAC و Grant موقت (فاز ۶)
+
+1. یک حساب تأییدشدهٔ موجود بسازید (ثبت‌نام + تأیید ایمیل). سپس یک‌بار `SuperAdmin` را با CLI bootstrap
+   فعال کنید (بدون رمز پیش‌فرض و بدون Endpoint عمومی):
+
+   ```powershell
+   dotnet run --project src/TaskFlow.API -c Release --no-build -- --bootstrap-superadmin operator@example.com
+   ```
+
+   اجرای دوباره با کد `bootstrap.already_initialized` رد می‌شود؛ حساب باید فعال و تأییدشده باشد.
+2. با آن حساب وارد شوید (`POST /api/auth/login`) و توکن را در `Authorization: Bearer <accessToken>` بگذارید.
+   `GET /api/admin/roles` شش نقش و `GET /api/admin/permissions` پانزده Permission را نشان می‌دهد.
+3. با `PUT /api/admin/users/{userId}/roles/{roleId}` نقش عادی (مثلاً `Viewer`) را به یک کاربر عادی بدهید و
+   با `DELETE` همان مسیر آن را بردارید. تصمیم‌ها بلافاصله با همان توکن قبلی تغییر می‌کنند.
+4. `GET /api/me/permissions` قابلیت‌های سراسری فعلی کاربر را برمی‌گرداند و با Snapshot نقش‌ها در `/api/me`
+   یکی نیست.
+5. Grant موقت با `POST /api/admin/users/{userId}/grants` (`permissionCode`، `reason`، `expiresAtUtc` با
+   Offset صفر و در آینده) ساخته می‌شود. در فاز ۶ Step-up واقعی وجود ندارد و پیاده‌سازی تولیدی
+   `IPrivilegedAssurance` همیشه رد می‌کند؛ بنابراین این مسیر در محیط واقعی تا فاز ۱۰ `403`
+   (`privileged.step_up_required`) می‌دهد و سناریوی کامل فقط با آداپتور تستی
+   (`RbacGrantApiTests`) قابل اجراست. نمونهٔ درخواست‌ها در
+   [docs/requests/phase06-rbac.http](docs/requests/phase06-rbac.http) است.
 
 ## دموی CRUD و قرارداد عمومی
 
@@ -213,9 +255,14 @@ dotnet format TaskFlow.sln --verify-no-changes --no-restore
 dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 ```
 
+آزمون‌های RBAC شامل کاتالوگ/سقف نقش‌ها، قواعد واگذاری، سرویس تصمیم، Grant موقت (انقضا/ابطال/تمدید/
+هم‌زمانی)، محافظت از آخرین `SuperAdmin`، Bootstrap و seed/migration هستند. برای جزئیات به
+[تحویلی‌های فاز ۶](docs/phase06-deliverables.fa.md) مراجعه کنید.
+
 ## معماری و شواهد
 
 - [تحویلی‌های فاز ۰۵ — Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸ — Claimها، تجمیع امن و Current User](docs/adr/0008-claims-and-current-user.md)
+- [تحویلی‌های فاز ۰۶ — RBAC، نقش‌ها، Permissionها و Grant موقت](docs/phase06-deliverables.fa.md) و [تصمیم ۰۰۰۹ — RBAC، نقش‌ها، Permissionها و Grant موقت](docs/adr/0009-rbac-roles-permissions-grants.md)
 - [تحویلی‌های فاز ۰۴ — صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
 - [تصمیم ۰۰۰۴ — راهبرد JWT و مسئولیت تولید توکن](docs/adr/0004-jwt-strategy-and-token-generation.md)، [تصمیم ۰۰۰۵ — کلیدهای امضا و مدیریت اسرار](docs/adr/0005-signing-keys-and-secret-management.md)، [تصمیم ۰۰۰۶ — عمر، Claimها، Issuer/Audience و Clock Skew](docs/adr/0006-lifetime-claims-issuer-audience.md)، [تصمیم ۰۰۰۷ — اعتبارسنجی Bearer و Pipeline احراز هویت](docs/adr/0007-bearer-validation-and-authentication-pipeline.md)
 - [تحویلی‌های فاز ۰۲ — CQRS و MediatR، نمودارها و مسیر درخواست](docs/phase02-deliverables.fa.md)
