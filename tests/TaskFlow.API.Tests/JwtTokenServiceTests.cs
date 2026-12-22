@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using TaskFlow.API.Tests.Infrastructure;
+using TaskFlow.Application.Common.Security;
 using TaskFlow.Application.Contracts;
 using TaskFlow.Infrastructure.Security;
 
@@ -13,14 +14,19 @@ public sealed class JwtTokenServiceTests
     private static JwtTokenService CreateSut(JwtOptions? options = null) =>
         new(Options.Create(options ?? JwtTestConfiguration.CreateValidOptions()), new FixedTimeProvider(FixedNow));
 
+    private static JsonWebToken Read(string token) => new JsonWebTokenHandler().ReadJsonWebToken(token);
+
+    private static string[] Values(JsonWebToken jwt, string type) =>
+        jwt.Claims.Where(claim => claim.Type == type).Select(claim => claim.Value).ToArray();
+
     [Fact]
     public void Generate_signs_an_rs256_token_with_the_active_key()
     {
         var userId = Guid.NewGuid();
 
-        var accessToken = CreateSut().Generate(new TokenSubject(userId));
+        var accessToken = CreateSut().Generate(new TokenSubject(userId, [], []));
 
-        var jwt = new JsonWebTokenHandler().ReadJsonWebToken(accessToken.Token);
+        var jwt = Read(accessToken.Token);
         Assert.Equal("RS256", jwt.Alg);
         Assert.Equal(JwtTestConfiguration.Kid, jwt.Kid);
         Assert.Equal(JwtTestConfiguration.Issuer, jwt.Issuer);
@@ -32,9 +38,9 @@ public sealed class JwtTokenServiceTests
     [Fact]
     public void Generate_sets_issued_at_expiration_and_lifetime()
     {
-        var accessToken = CreateSut().Generate(new TokenSubject(Guid.NewGuid()));
+        var accessToken = CreateSut().Generate(new TokenSubject(Guid.NewGuid(), [], []));
 
-        var jwt = new JsonWebTokenHandler().ReadJsonWebToken(accessToken.Token);
+        var jwt = Read(accessToken.Token);
         Assert.Equal(FixedNow.UtcDateTime, jwt.IssuedAt);
         Assert.Equal(FixedNow.UtcDateTime, jwt.ValidFrom);
         Assert.Equal(FixedNow.AddSeconds(JwtTestConfiguration.LifetimeSeconds).UtcDateTime, jwt.ValidTo);
@@ -48,8 +54,8 @@ public sealed class JwtTokenServiceTests
         var userId = Guid.NewGuid();
         var sut = CreateSut();
 
-        var first = new JsonWebTokenHandler().ReadJsonWebToken(sut.Generate(new TokenSubject(userId)).Token);
-        var second = new JsonWebTokenHandler().ReadJsonWebToken(sut.Generate(new TokenSubject(userId)).Token);
+        var first = Read(sut.Generate(new TokenSubject(userId, [], [])).Token);
+        var second = Read(sut.Generate(new TokenSubject(userId, [], [])).Token);
 
         Assert.Equal(userId.ToString(), first.Subject);
         Assert.Equal(userId.ToString(), second.Subject);
@@ -57,16 +63,121 @@ public sealed class JwtTokenServiceTests
     }
 
     [Fact]
-    public void Generate_does_not_embed_profile_or_authorization_claims()
+    public void Generate_includes_role_memberships_and_approved_claims()
     {
-        var accessToken = CreateSut().Generate(new TokenSubject(Guid.NewGuid()));
+        var userId = Guid.NewGuid();
+        var subject = new TokenSubject(
+            userId,
+            ["Employee", "Viewer"],
+            [
+                new UserClaim(CustomClaimTypes.Department, "Engineering"),
+                new UserClaim(CustomClaimTypes.OrganizationalScope, "Internal"),
+                new UserClaim(CustomClaimTypes.EmailVerified, "true"),
+                new UserClaim(CustomClaimTypes.Name, "demo-user"),
+            ]);
 
-        var jwt = new JsonWebTokenHandler().ReadJsonWebToken(accessToken.Token);
+        var jwt = Read(CreateSut().Generate(subject).Token);
+
+        Assert.Equal(["Employee", "Viewer"], Values(jwt, CustomClaimTypes.Role));
+        Assert.Equal(["Engineering"], Values(jwt, CustomClaimTypes.Department));
+        Assert.Equal(["Internal"], Values(jwt, CustomClaimTypes.OrganizationalScope));
+        Assert.Equal(["true"], Values(jwt, CustomClaimTypes.EmailVerified));
+        Assert.Equal(["demo-user"], Values(jwt, CustomClaimTypes.Name));
+    }
+
+    [Fact]
+    public void Generate_preserves_multiple_values_for_the_same_claim_type()
+    {
+        var subject = new TokenSubject(
+            Guid.NewGuid(),
+            [],
+            [
+                new UserClaim(CustomClaimTypes.TeamCategory, "Backend"),
+                new UserClaim(CustomClaimTypes.TeamCategory, "Platform"),
+            ]);
+
+        var jwt = Read(CreateSut().Generate(subject).Token);
+
+        Assert.Equal(["Backend", "Platform"], Values(jwt, CustomClaimTypes.TeamCategory));
+    }
+
+    [Fact]
+    public void Generate_deduplicates_claims_with_the_same_type_and_value()
+    {
+        var subject = new TokenSubject(
+            Guid.NewGuid(),
+            ["Employee", "Employee"],
+            [
+                new UserClaim(CustomClaimTypes.Department, "Engineering"),
+                new UserClaim(CustomClaimTypes.Department, "Engineering"),
+            ]);
+
+        var jwt = Read(CreateSut().Generate(subject).Token);
+
+        Assert.Equal(["Employee"], Values(jwt, CustomClaimTypes.Role));
+        Assert.Equal(["Engineering"], Values(jwt, CustomClaimTypes.Department));
+    }
+
+    [Fact]
+    public void Generate_does_not_emit_roles_when_none_are_given()
+    {
+        var jwt = Read(CreateSut().Generate(new TokenSubject(Guid.NewGuid(), [], [])).Token);
+
+        Assert.Empty(Values(jwt, CustomClaimTypes.Role));
+    }
+
+    [Fact]
+    public void Generate_does_not_allow_claims_to_override_issuer_controlled_values()
+    {
+        var userId = Guid.NewGuid();
+        var subject = new TokenSubject(
+            userId,
+            ["Employee"],
+            [
+                new UserClaim(CustomClaimTypes.Subject, Guid.NewGuid().ToString()),
+                new UserClaim(CustomClaimTypes.JwtId, "forged"),
+                new UserClaim(CustomClaimTypes.Issuer, "OtherIssuer"),
+                new UserClaim(CustomClaimTypes.Audience, "OtherAudience"),
+                new UserClaim(CustomClaimTypes.Expiration, "9999999999"),
+                new UserClaim(CustomClaimTypes.NotBefore, "0"),
+                new UserClaim(CustomClaimTypes.IssuedAt, "0"),
+                new UserClaim(CustomClaimTypes.Role, "SuperAdmin"),
+                new UserClaim(CustomClaimTypes.AccessVersion, "999"),
+            ]);
+
+        var jwt = Read(CreateSut().Generate(subject).Token);
+
+        Assert.Equal(userId.ToString(), jwt.Subject);
+        Assert.Equal(JwtTestConfiguration.Issuer, jwt.Issuer);
+        Assert.Contains(JwtTestConfiguration.Audience, jwt.Audiences);
+        Assert.Equal(FixedNow.AddSeconds(JwtTestConfiguration.LifetimeSeconds).UtcDateTime, jwt.ValidTo);
+        Assert.Equal(["Employee"], Values(jwt, CustomClaimTypes.Role));
+        Assert.Empty(Values(jwt, CustomClaimTypes.AccessVersion));
+        Assert.NotEqual("forged", jwt.Id);
+    }
+
+    [Fact]
+    public void Generate_excludes_unapproved_and_sensitive_claim_types()
+    {
+        var subject = new TokenSubject(
+            Guid.NewGuid(),
+            [],
+            [
+                new UserClaim(CustomClaimTypes.Department, "Engineering"),
+                new UserClaim("security_stamp", "stamp"),
+                new UserClaim("email", "user@example.com"),
+                new UserClaim("password_hash", "hash"),
+                new UserClaim("refresh_token", "token"),
+            ]);
+
+        var jwt = Read(CreateSut().Generate(subject).Token);
+
         var claimTypes = jwt.Claims.Select(claim => claim.Type).ToArray();
-        Assert.DoesNotContain("email", claimTypes, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("name", claimTypes, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("role", claimTypes, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("accessVersion", claimTypes, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(CustomClaimTypes.Department, claimTypes);
+        Assert.DoesNotContain("security_stamp", claimTypes);
+        Assert.DoesNotContain("email", claimTypes);
+        Assert.DoesNotContain("password_hash", claimTypes);
+        Assert.DoesNotContain("refresh_token", claimTypes);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

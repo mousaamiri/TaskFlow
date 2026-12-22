@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
+using TaskFlow.Application.Common.Security;
 using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.API.Tests.Infrastructure;
@@ -42,8 +43,8 @@ internal static class JwtTestConfiguration
         ["Jwt:ClockSkewSeconds"] = ClockSkewSeconds.ToString(CultureInfo.InvariantCulture),
         ["Jwt:ActiveKeyId"] = Kid,
         ["Jwt:MapInboundClaims"] = "false",
-        ["Jwt:NameClaimType"] = "sub",
-        ["Jwt:RoleClaimType"] = "role",
+        ["Jwt:NameClaimType"] = CustomClaimTypes.Name,
+        ["Jwt:RoleClaimType"] = CustomClaimTypes.Role,
         ["Jwt:IncludeErrorDetails"] = "false",
         ["Jwt:SigningKeys:0:Kid"] = Kid,
         ["Jwt:SigningKeys:0:Algorithm"] = "RS256",
@@ -60,8 +61,8 @@ internal static class JwtTestConfiguration
         ClockSkewSeconds = ClockSkewSeconds,
         ActiveKeyId = Kid,
         MapInboundClaims = false,
-        NameClaimType = "sub",
-        RoleClaimType = "role",
+        NameClaimType = CustomClaimTypes.Name,
+        RoleClaimType = CustomClaimTypes.Role,
         IncludeErrorDetails = false,
         SigningKeys = [CreateSigningKeyOptions()],
     };

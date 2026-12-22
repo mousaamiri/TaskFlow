@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۵: Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md)
+
 [فاز ۴: صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
 
 [فاز ۳: راه‌اندازی Identity، قرارداد API و وضعیت آزمون‌ها](docs/phase03-deliverables.fa.md)
@@ -95,6 +97,22 @@ src/TaskFlow.Infrastructure/Security/
 [۰۰۰۶](docs/adr/0006-lifetime-claims-issuer-audience.md) و
 [۰۰۰۷](docs/adr/0007-bearer-validation-and-authentication-pipeline.md) آمده است.
 
+## فاز ۵ — Claimها، تجمیع امن و Current User
+
+فاز ۵ مسیر کامل «هویت معتبر → Claim → JWT → `ClaimsPrincipal` → `HttpContext.User` → `/api/me`» را
+پیاده‌سازی می‌کند. Claimهای کاربر از `AspNetUserClaims`، عضویت نقش‌ها از `AspNetUserRoles`، Claimهای نقش
+از `AspNetRoleClaims` و Claimهای سفارشی (`email_verified` از `EmailConfirmed` و `name` از
+`UserProfile.DisplayName`) از وضعیت معتبر سرور خوانده و با allowlist، حذف تکرار و قواعد تعارض تجمیع
+می‌شوند. Claimهای امنیتی/کنترل‌شده توسط صادرکننده (`sub`، `jti`، `iss`، `aud`، `exp`، `nbf`، `iat`،
+`role`، `name`، `email_verified`، `access_version`) هرگز از Claimهای ذخیره‌شده override نمی‌شوند.
+`MapInboundClaims=false`، `NameClaimType=name` و `RoleClaimType=role` صریحاً تنظیم و اعتبارسنجی
+می‌شوند و `sub` باید دقیقاً یک `Guid` معتبر و مخالف `Guid.Empty` باشد وگرنه `401` برمی‌گردد.
+`ICurrentUser`/`CurrentUser` فقط اطلاعات تأییدشده را به Application می‌دهند و `GET /api/me` اکنون
+`{ userId, userName, isAuthenticated, roles, claims }` برمی‌گرداند. **فاز ۵ هیچ Migration یا جدول جدیدی
+نیاز ندارد.** جزئیات، نمودارها، ۲۷ پرسش آموزشی و دموی دستی در
+[تحویلی‌های فاز ۵](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸](docs/adr/0008-claims-and-current-user.md)
+آمده است.
+
 ## پیش‌نیازها
 
 - SDK نسخهٔ `10.0.405` یا patch جدیدتر در همان باند `10.0.4xx` مطابق `global.json`؛ هدف `net10.0` و C# 14.
@@ -130,8 +148,10 @@ dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile htt
 
 بخش `Jwt` در `appsettings.json` فقط مقادیر غیرحساس دارد (`Issuer`، `Audience`،
 `AccessTokenLifetimeSeconds=600`، `ClockSkewSeconds=30`، `ActiveKeyId`، `MapInboundClaims=false`،
-`NameClaimType=sub`، `RoleClaimType=role`، `IncludeErrorDetails=false`). **هیچ کلید خصوصی یا عمومی
-واقعی در مخزن نیست.** `NameClaimType`/`RoleClaimType` فقط نقشه‌برداری `ClaimsPrincipal` را تعیین می‌کنند؛ صدور فعلی claim نام یا نقش تولید نمی‌کند و نقش‌ها در فاز ۶ اضافه می‌شوند. یک جفت کلید RSA ۲۰۴۸ بیتی بسازید و فقط در User Secrets یا متغیر محیطی قرار دهید:
+`NameClaimType=name`، `RoleClaimType=role`، `IncludeErrorDetails=false`). **هیچ کلید خصوصی یا عمومی
+واقعی در مخزن نیست.** `NameClaimType`/`RoleClaimType` نقشه‌برداری `ClaimsPrincipal` را تعیین می‌کنند؛ از فاز ۵
+توکن `name`، `role` و Claimهای تأییدشده را نیز حمل می‌کند و `JwtOptionsValidator` این دو مقدار را با
+ثابت‌های متمرکز بررسی می‌کند. یک جفت کلید RSA ۲۰۴۸ بیتی بسازید و فقط در User Secrets یا متغیر محیطی قرار دهید:
 
 ```powershell
 $rsa = [System.Security.Cryptography.RSA]::Create(2048)
@@ -158,7 +178,8 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
    `{ "accessToken": "...", "tokenType": "Bearer", "expiresAtUtc": "..." }` می‌دهد. اعتبارنامهٔ نامعتبر
    `401` با `application/problem+json` و کد `auth.denied` است.
 3. `GET /api/me` را با هدر `Authorization: Bearer <accessToken>` بخوانید؛ پاسخ `200` و
-   `{ "userId": "..." }` است. بدون توکن یا با توکن نامعتبر/منقضی/دست‌کاری‌شده `401` با
+   `{ "userId": "...", "userName": "...", "isAuthenticated": true, "roles": [...], "claims": [...] }` است
+   (جزئیات در فاز ۵). بدون توکن یا با توکن نامعتبر/منقضی/دست‌کاری‌شده `401` با
    `application/problem+json` و کد `auth.unauthorized` می‌گیرید.
 4. `/api/projects` و بقیهٔ مسیرهای `/api/auth` همچنان عمومی‌اند. نمونهٔ کامل درخواست‌ها (شامل سناریوهای
    منفی) در [docs/requests/auth.http](docs/requests/auth.http) است.
@@ -180,7 +201,7 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 ```powershell
 dotnet test tests/TaskFlow.Domain.Tests -c Release --no-build
 dotnet test tests/TaskFlow.Application.Tests -c Release --no-build
-dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualifiedName~TestDatabaseGuardTests|FullyQualifiedName~OpenApiDocumentTests|FullyQualifiedName~JwtApiTests|FullyQualifiedName~JwtTokenServiceTests|FullyQualifiedName~JwtOptionsValidatorTests'
+dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualifiedName~TestDatabaseGuardTests|FullyQualifiedName~OpenApiDocumentTests|FullyQualifiedName~JwtApiTests|FullyQualifiedName~JwtTokenServiceTests|FullyQualifiedName~JwtOptionsValidatorTests|FullyQualifiedName~CurrentUserTests'
 ```
 
 **هشدار: تست‌های یکپارچه جدول Projects دیتابیس تست را پاک می‌کنند.** فقط روی نمونهٔ محلی و دورریختنی کار کنید. پیش از اجرای کل مجموعه، در SQL Server یا LocalDB همان نمونه با دستور `CREATE DATABASE TaskFlow_Tests;` یک دیتابیس خالی بسازید. هر دو کلید اتصال باید تنظیم شده باشند. حساب تست را به دیتابیس تست محدود کنید. محافظ، نام دقیق `TaskFlow_Tests` را پیش از migration و پاک‌سازی بررسی می‌کند و اتصال فایل با `AttachDbFilename` مجاز نیست.
@@ -194,6 +215,7 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۰۵ — Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸ — Claimها، تجمیع امن و Current User](docs/adr/0008-claims-and-current-user.md)
 - [تحویلی‌های فاز ۰۴ — صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
 - [تصمیم ۰۰۰۴ — راهبرد JWT و مسئولیت تولید توکن](docs/adr/0004-jwt-strategy-and-token-generation.md)، [تصمیم ۰۰۰۵ — کلیدهای امضا و مدیریت اسرار](docs/adr/0005-signing-keys-and-secret-management.md)، [تصمیم ۰۰۰۶ — عمر، Claimها، Issuer/Audience و Clock Skew](docs/adr/0006-lifetime-claims-issuer-audience.md)، [تصمیم ۰۰۰۷ — اعتبارسنجی Bearer و Pipeline احراز هویت](docs/adr/0007-bearer-validation-and-authentication-pipeline.md)
 - [تحویلی‌های فاز ۰۲ — CQRS و MediatR، نمودارها و مسیر درخواست](docs/phase02-deliverables.fa.md)
