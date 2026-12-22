@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Projects;
 using TaskFlow.Domain.Rbac;
+using TaskFlow.Domain.Tasks;
 using TaskFlow.Domain.Users;
 using TaskFlow.Infrastructure.Identity;
 
@@ -12,6 +13,10 @@ namespace TaskFlow.Infrastructure.Persistence;
 public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> options) : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Project> Projects => Set<Project>();
+
+    public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
+
+    public DbSet<TaskItem> TaskItems => Set<TaskItem>();
 
     public DbSet<Permission> Permissions => Set<Permission>();
 

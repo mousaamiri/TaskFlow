@@ -8,34 +8,72 @@ namespace TaskFlow.API.OpenApi;
 
 internal sealed class ProjectConcurrencyOpenApiTransformer : IOpenApiOperationTransformer
 {
-    private const string IfMatchDescription =
+    private const string ProjectIfMatchDescription =
         "Copy the ETag returned by GET /api/projects/{id}, including the surrounding double quotes.";
+
+    private const string TaskIfMatchDescription =
+        "Copy the ETag returned by GET /api/projects/{projectId}/tasks/{taskId} or the task's etag field, including the surrounding double quotes.";
+
+    private const string MemberIfMatchDescription =
+        "Copy the etag field returned by GET /api/projects/{projectId}/members, including the surrounding double quotes.";
+
+    private const string MemberAddIfMatchDescription =
+        "Optional for a new member; required when reactivating an inactive member. Copy the active or inactive member's etag field returned by GET /api/projects/{projectId}/members, including the surrounding double quotes.";
 
     public Task TransformAsync(
         OpenApiOperation operation,
         OpenApiOperationTransformerContext context,
         CancellationToken cancellationToken)
     {
-        if (context.Description.ActionDescriptor is not ControllerActionDescriptor actionDescriptor
-            || actionDescriptor.ControllerTypeInfo.AsType() != typeof(ProjectsController))
+        if (context.Description.ActionDescriptor is not ControllerActionDescriptor actionDescriptor)
         {
             return Task.CompletedTask;
         }
 
-        if (string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.GetById), StringComparison.Ordinal))
+        var controller = actionDescriptor.ControllerTypeInfo.AsType();
+        if (controller == typeof(ProjectsController))
         {
-            AddETagResponseHeader(operation);
+            if (string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.GetById), StringComparison.Ordinal))
+            {
+                AddETagResponseHeader(operation, "ETag of the current project version.");
+            }
+            else if (string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.Update), StringComparison.Ordinal)
+                || string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.Delete), StringComparison.Ordinal))
+            {
+                AddIfMatchParameter(operation, ProjectIfMatchDescription);
+            }
         }
-        else if (string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.Update), StringComparison.Ordinal)
-            || string.Equals(actionDescriptor.ActionName, nameof(ProjectsController.Delete), StringComparison.Ordinal))
+        else if (controller == typeof(ProjectTasksController))
         {
-            AddIfMatchParameter(operation);
+            if (string.Equals(actionDescriptor.ActionName, nameof(ProjectTasksController.GetById), StringComparison.Ordinal))
+            {
+                AddETagResponseHeader(operation, "ETag of the current task version.");
+            }
+            else if (string.Equals(actionDescriptor.ActionName, nameof(ProjectTasksController.Update), StringComparison.Ordinal)
+                || string.Equals(actionDescriptor.ActionName, nameof(ProjectTasksController.ChangeStatus), StringComparison.Ordinal)
+                || string.Equals(actionDescriptor.ActionName, nameof(ProjectTasksController.Assign), StringComparison.Ordinal)
+                || string.Equals(actionDescriptor.ActionName, nameof(ProjectTasksController.Reopen), StringComparison.Ordinal))
+            {
+                AddIfMatchParameter(operation, TaskIfMatchDescription);
+            }
+        }
+        else if (controller == typeof(ProjectMembersController))
+        {
+            if (string.Equals(actionDescriptor.ActionName, nameof(ProjectMembersController.Add), StringComparison.Ordinal))
+            {
+                AddIfMatchParameter(operation, MemberAddIfMatchDescription, required: false);
+            }
+            else if (string.Equals(actionDescriptor.ActionName, nameof(ProjectMembersController.ChangeRole), StringComparison.Ordinal)
+                || string.Equals(actionDescriptor.ActionName, nameof(ProjectMembersController.Deactivate), StringComparison.Ordinal))
+            {
+                AddIfMatchParameter(operation, MemberIfMatchDescription);
+            }
         }
 
         return Task.CompletedTask;
     }
 
-    private static void AddETagResponseHeader(OpenApiOperation operation)
+    private static void AddETagResponseHeader(OpenApiOperation operation, string description)
     {
         if (operation.Responses is null
             || !operation.Responses.TryGetValue("200", out var response)
@@ -53,12 +91,12 @@ internal sealed class ProjectConcurrencyOpenApiTransformer : IOpenApiOperationTr
 
         concreteResponse.Headers[HeaderNames.ETag] = new OpenApiHeader
         {
-            Description = "ETag of the current project version.",
+            Description = description,
             Schema = new OpenApiSchema { Type = JsonSchemaType.String },
         };
     }
 
-    private static void AddIfMatchParameter(OpenApiOperation operation)
+    private static void AddIfMatchParameter(OpenApiOperation operation, string description, bool required = true)
     {
         if (operation.Parameters is not null
             && operation.Parameters.Any(
@@ -73,8 +111,8 @@ internal sealed class ProjectConcurrencyOpenApiTransformer : IOpenApiOperationTr
         {
             Name = HeaderNames.IfMatch,
             In = ParameterLocation.Header,
-            Required = true,
-            Description = IfMatchDescription,
+            Required = required,
+            Description = description,
             Schema = new OpenApiSchema { Type = JsonSchemaType.String },
         });
     }

@@ -89,6 +89,12 @@ public static class DependencyInjection
         services.AddScoped<IAccountMail, AccountMail>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();
+        services.AddScoped<IProjectMemberRepository, ProjectMemberRepository>();
+        services.AddScoped<IProjectMemberReader, ProjectMemberReader>();
+        services.AddScoped<IProjectAccessReader, ProjectAccessReader>();
+        services.AddScoped<ITaskRepository, TaskRepository>();
+        services.AddScoped<ITaskReader, TaskReader>();
+        services.AddScoped<IDatabaseLock, SqlApplicationLock>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         var maxGrantLifetimeDays = configuration.GetValue<int?>("Rbac:MaxGrantLifetimeDays")

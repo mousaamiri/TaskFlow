@@ -71,6 +71,13 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var projectId = (await RbacApi.JsonAsync(created)).GetProperty("id").GetGuid();
 
+        // The viewer is an active local Viewer of the project so the read path can succeed; the write
+        // assertions below still prove the global capability (not the local membership) gates writes.
+        var addMember = await managerClient.PostAsJsonAsync(
+            $"/api/projects/{projectId}/members",
+            new { userId = viewer.Id, responsibility = "Viewer" });
+        Assert.Equal(HttpStatusCode.Created, addMember.StatusCode);
+
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync("/api/projects")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync($"/api/projects/{projectId}")).StatusCode);
 
