@@ -120,6 +120,17 @@ erDiagram
 
 **یادداشت پیاده‌سازی فاز ۰۲:** Controller واسط `ISender` را تزریق می‌کند، Request را به Command/Query نگاشت می‌کند و تبدیل ETag/If-Match و نگاشت `Result` به `application/problem+json` را همان‌جا انجام می‌دهد. Request‌ها فقط مارکر `ICommand`/`IQuery` هستند؛ `ValidationBehavior` پیش از Handler قواعد Use Case را اعمال می‌کند و `UnitOfWorkBehavior` تنها مالک `SaveChangesAsync` است، درخواست نوشتن را از روی اینترفیس `ICommand`/`ICommand<TResponse>` تشخیص می‌دهد و تعارض هم‌زمانی را به نتیجهٔ ناموفق نگاشت می‌کند. ساخت نتیجهٔ ناموفق نوع‌دار در Behaviorها از کمکی داخلی `Result.Failed<TResponse>` روی همان factory پاسخ انجام می‌شود. Handlerها هیچ وابستگی به `HttpContext` و کد وضعیت ندارند؛ MediatR از assembly لایهٔ Application در composition root ثبت می‌شود. جزئیات در `docs/adr/0003-cqrs-mediatr.md`.
 
+### نگاشت اشیاء با Mapster (فاز ۰۷)
+
+نگاشت‌های دستی تکراری (`From` روی Responseها، `PagedResult<...>` و Commandها) با Mapster جایگزین شدند.
+`ApplicationMappingConfig` (Domain→DTO و `PagedResult`) در `src/TaskFlow.Application/Common/Mapping/` و
+`ApiMappingConfig` (DTO→Response و Request→Command) در `src/TaskFlow.API/Mapping/` قرار دارند.
+`TypeAdapterConfig` به‌صورت singleton از اسکن `IRegister`ها ساخته می‌شود و `GlobalSettings` سراسری استفاده
+نمی‌شود. `RowVersion` هرگز در Response ظاهر نمی‌شود؛ `ETag` فقط با `ETagHelper.Format` ساخته می‌شود و
+شناسه‌های مسیر/`ExpectedRowVersion` با `Ignore` از body جدا و صریحاً با `with` روی Command گذاشته می‌شوند.
+Mapster وارد Domain و Infrastructure نمی‌شود؛ projectionهای EF Core دستی می‌مانند تا ترجمهٔ SQL و فیلتر
+دسترسی سمت SQL قطعی بماند. جزئیات در `docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md`.
+
 ## ۶. قرارداد HTTP
 
 | روش و مسیر فاز ۱ | موفقیت | شکست نمونه |
@@ -163,6 +174,18 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 - تصمیم دسترسی در مرز Application با `[RequiresPermission]` و `AuthorizationBehavior` از وضعیت زندهٔ پایگاه‌داده گرفته می‌شود؛ Claimهای JWT مبنای مجوز نیستند. `/api/projects` و `/api/admin/**` محافظت‌شده‌اند و `/api/me/permissions` قابلیت سراسری فعلی را برمی‌گرداند.
 - محدودیت آگاهانهٔ فاز ۶: policy پویا/`IAuthorizationPolicyProvider`، مجوز رکورد (`IResourceAccess`)، عضویت/مالکیت، Step-up واقعی (TOTP)، `access_version` و audit کامل به فازهای ۰۷ تا ۱۰ موکول شده‌اند. در فاز ۶ تصمیم فقط «قابلیت سراسری» است و `IPrivilegedAssurance` تولیدی همیشه رد می‌کند.
 - جزئیات در [تحویلی‌های فاز ۶](phase06-deliverables.fa.md) و [تصمیم ۰۰۰۹](adr/0009-rbac-roles-permissions-grants.md).
+
+### وضعیت پیاده‌سازی فاز ۷ (Policy پویا و مجوز مبتنی بر منبع)
+
+- `PermissionPolicyProvider` (singleton) نام دقیق `Permission:<canonical-code>` را به policy واقعی ASP.NET (احراز هویت + `PermissionRequirement`) نگاشت می‌کند؛ کد ناشناخته/خالی/بدشکل/غیرcanonical داخل پیشوند fail-closed است و سایر نام‌ها و `Default`/`Fallback` به provider استاندارد تفویض می‌شوند. تصمیم کاربر کش نمی‌شود؛ handlerها scoped و از `IPermissionService` زندهٔ فاز ۰۶ استفاده می‌کنند.
+- `ResourceAccessAdapter` (پیاده‌سازی `IResourceAccess` در API) پس از بارگذاری رکورد واقعی سمت سرور با `IAuthorizationService.AuthorizeAsync` و `ResourceAuthorizationResource` تصمیم می‌گیرد؛ `ResourceAuthorizationHandler` به `ResourceAccessRules.Decide` تکیه می‌کند و آداپتور را دوباره صدا نمی‌زند. بدون هویت مورد اعتماد، deny.
+- `ResourceAccessRules` تنها محل ماتریس «مسئولیت محلی × عملیات × رابطه» است: `Viewer` محلی سقف سخت است و حتی با grant نمی‌نویسد؛ `Admin`/`SuperAdmin` بدون عضویت و قابلیت تجاری bypass ندارند؛ `Employee` فقط کارهای `AssigneeId == actor` را می‌بیند/وضعیت‌شان را عوض می‌کند (نه بر پایهٔ `CreatedBy`)؛ غیرعضو/عضو غیرفعال `404` می‌گیرد.
+- `ProjectMember` (کلید مرکب `ProjectId, UserId`، `Responsibility`، `IsActive`، `JoinedAtUtc`، `RowVersion`) و `TaskItem` (`Status`، `AssigneeId` اختیاری، `CreatedBy` از actor، `DueAtUtc`، دلیل بازگشایی، `RowVersion`) با Migration `AddProjectMembersAndTasks` اضافه شدند. سازندهٔ پروژه در همان واحد کار `ProjectManager` فعال محلی می‌شود؛ حذف پروژه عضویت‌ها را cascade می‌کند و وجود کار `409 project.has_tasks` است.
+- هم‌زمانی: هر نوشتن پروژه‌محور در تراکنش قفل اپلیکیشن `sp_getapplock` با منبع `TaskFlow:Project:{projectId:N}` می‌گیرد؛ `UnitOfWorkBehavior` تنها مالک `SaveChangesAsync` و commit/rollback است. تغییر کار یا عضو، از جمله فعال‌سازی مجدد عضو غیرفعال با POST، به `If-Match` با ETag فعلی نیاز دارد (`428` در نبود، `412` برای نسخهٔ کهنه)؛ ایجاد عضو جدید به آن نیاز ندارد.
+- `ETag` از فاز ۰۲ کدگذاری Base64 مقدار `rowversion` است؛ `If-Match` فقط یک Base64 با یا بدون کوتیشن می‌پذیرد و wildcard یا فهرست پشتیبانی نمی‌شود. `rowVersion` خام در DTO عمومی نیست.
+- مسیرهای عضو و کار زیر `/api/projects/{projectId}` و `GET /api/me/tasks` اضافه شدند؛ عضویت فعال و فیلتر مسئول کار برای `Employee` داخل خود SQL خواندن اعمال می‌شوند تا تغییر هم‌زمان عضویت کارها، اعضا یا شمارش را افشا نکند. پاسخ `201` افزودن عضو، `Location` مجموعهٔ اعضا را برمی‌گرداند، چون GET تک‌عضو در فاز ۰۷ وجود ندارد.
+- محدودیت آگاهانه: `access_version`، ابطال فوری JWT، refresh/session/TOTP و audit جامع خارج از دامنه‌اند؛ لغو عضویت دسترسی رکورد را با همان JWT از بین می‌برد، نه خود توکن.
+- جزئیات در [تحویلی‌های فاز ۷](phase07-deliverables.fa.md) و [تصمیم ۰۰۱۰](adr/0010-resource-authorization-and-dynamic-policies.md).
 
 ## ۸. حساب، توکن و نشست
 

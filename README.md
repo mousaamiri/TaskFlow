@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۷: Policy پویا و مجوز مبتنی بر منبع (عضویت پروژه و مالکیت کار)](docs/phase07-deliverables.fa.md)
+
 [فاز ۶: RBAC، نقش‌ها، Permissionها، نگاشت نقش و Grant موقت](docs/phase06-deliverables.fa.md)
 
 [فاز ۵: Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md)
@@ -129,6 +131,34 @@ Claimهای داخل JWT هرگز مبنای مجوز نیستند. `/api/projec
 نمودارها و دموی دستی در [تحویلی‌های فاز ۶](docs/phase06-deliverables.fa.md) و
 [تصمیم ۰۰۰۹](docs/adr/0009-rbac-roles-permissions-grants.md) آمده است.
 
+## فاز ۷ — Policy پویا و مجوز مبتنی بر منبع (عضویت پروژه و مالکیت کار)
+
+فاز ۷ کنترل دسترسی را از «قابلیت سراسری» به «رکورد واقعی» می‌برد. `PermissionPolicyProvider` نام دقیق
+`Permission:<canonical-code>` را به policy واقعی ASP.NET (احراز هویت + `PermissionRequirement`) تبدیل
+می‌کند و نام‌های ناشناخته/بدشکل را fail-closed رد می‌کند. پس از بارگذاری رکورد سمت سرور،
+`ResourceAccessAdapter` با `IAuthorizationService.AuthorizeAsync` و `ResourceAccessRules` تصمیم می‌گیرد.
+`ProjectMember` عضویت و مسئولیت محلی (`ProjectManager`، `TeamLeader`، `Employee`، `Viewer`) را نگه
+می‌دارد و سقف سخت دسترسی به همان پروژه است؛ `Admin`/`SuperAdmin` بدون عضویت و قابلیت تجاری bypass
+ندارند و `Viewer` محلی حتی با grant نمی‌نویسد. `TaskItem` با `AssigneeId` و `CreatedBy` (از actor) اضافه
+شد؛ کارمند فقط کارهای واگذارشده به خود را می‌بیند/وضعیت‌شان را عوض می‌کند و تغییر کار همکار `403` است.
+مسیرهای عضو و کار زیر `/api/projects/{projectId}` و `GET /api/me/tasks` اضافه شدند؛ تغییر کار و عضو
+`If-Match` الزامی دارد (`428`/`412`) و همهٔ نوشتن‌های پروژه‌محور با قفل اپلیکیشن `sp_getapplock` و
+`RowVersion` محافظت می‌شوند. Migration تازه `AddProjectMembersAndTasks` جدول‌های `ProjectMembers` و
+`TaskItems` را می‌سازد. جزئیات، ماتریس، ERD، توالی، انتقال پروژه‌های قبلی و دموی مربی در
+[تحویلی‌های فاز ۷](docs/phase07-deliverables.fa.md) و
+[تصمیم ۰۰۱۰](docs/adr/0010-resource-authorization-and-dynamic-policies.md) آمده است.
+
+## نگاشت اشیاء با Mapster (فاز ۷)
+
+نگاشت‌های دستی تکراری (`From` روی Responseها، ساخت دستی `PagedResult<...>` و Commandها) با **Mapster**
+جایگزین شدند. پیکربندی‌ها صریح‌اند: `ApplicationMappingConfig` (Domain→DTO و `PagedResult`) در
+`src/TaskFlow.Application/Common/Mapping/` و `ApiMappingConfig` (DTO→Response و Request→Command) در
+`src/TaskFlow.API/Mapping/`. `TypeAdapterConfig` به‌صورت singleton از اسکن `IRegister`ها ساخته می‌شود و
+`GlobalSettings` استفاده نمی‌شود. `RowVersion` هرگز در Response ظاهر نمی‌شود (`ETag` فقط با
+`ETagHelper.Format` ساخته می‌شود) و شناسه‌های مسیر/`ExpectedRowVersion` هرگز از body نگاشت نمی‌شوند؛
+Controller آن‌ها را صریحاً با `with` روی Command قرار می‌دهد. projectionهای EF Core در Infrastructure
+عمداً دستی ماندند. جزئیات در [تصمیم ۰۰۱۱](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md).
+
 ## پیش‌نیازها
 
 - SDK نسخهٔ `10.0.405` یا patch جدیدتر در همان باند `10.0.4xx` مطابق `global.json`؛ هدف `net10.0` و C# 14.
@@ -142,6 +172,8 @@ Claimهای داخل JWT هرگز مبنای مجوز نیستند. `/api/projec
 - Moq نسخهٔ `4.21.0` (BSD-3-Clause) فقط برای تست‌های لایهٔ Application؛ هیچ وابستگی زمان اجرا اضافه نمی‌کند.
 - پیکربندی RBAC: کلید غیرحساس `Rbac:MaxGrantLifetimeDays` (پیش‌فرض ۳۰، بازهٔ مجاز ۱ تا ۳۶۵) در `appsettings.json`
   یا متغیر محیطی `Rbac__MaxGrantLifetimeDays`. فاز ۶ هیچ بستهٔ NuGet جدیدی اضافه نکرده است.
+- فاز ۷ بسته‌های `Mapster` و `Mapster.DependencyInjection` نسخهٔ `10.0.16` (MIT) را برای نگاشت اشیاء
+  اضافه می‌کند ([تصمیم ۰۰۱۱](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md))؛ کلید پیکربندی تازه‌ای ندارد و Migration تازه `AddProjectMembersAndTasks` است.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 
 ## اجرای محلی از ریشهٔ solution
@@ -226,6 +258,24 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
    (`RbacGrantApiTests`) قابل اجراست. نمونهٔ درخواست‌ها در
    [docs/requests/phase06-rbac.http](docs/requests/phase06-rbac.http) است.
 
+## دموی عضویت پروژه و مجوز کار (فاز ۷)
+
+1. سه حساب تأییدشده بسازید (مدیر، کارمند، غیرعضو). با `SuperAdmin` نقش سراسری `ProjectManager` را به مدیر
+   و `Employee` را به کارمند بدهید.
+2. مدیر با `POST /api/projects` دو پروژهٔ `P` و `Q` می‌سازد؛ سازنده در هر دو `ProjectManager` فعال محلی
+   می‌شود.
+3. مدیر کارمند را با `POST /api/projects/{P}/members` (`responsibility=Employee`) فقط به `P` اضافه می‌کند.
+4. مدیر در `P` دو کار می‌سازد: `TaskA` واگذار به کارمند و `TaskB` بی‌مسئول؛ و در `Q` کار `TaskQ` را.
+5. کارمند با `GET /api/projects/{P}/tasks/{TaskA}` و `ETag` را می‌گیرد و با
+   `PUT .../tasks/{TaskA}/status` وضعیت را عوض می‌کند → `204`.
+6. کارمند `TaskB` را با `ETag` معتبر تغییر می‌دهد → `403` و داده/نسخه ثابت؛ `GET .../P/tasks/{TaskQ}` →
+   `404`؛ فهرست/جست‌وجو/`totalCount` فقط `TaskA` را نشان می‌دهد.
+7. غیرعضو با `GET /api/projects/{P}` → `404`. مدیر ابتدا `TaskA` را با ETag تازه تکمیل و سپس کارمند را غیرفعال می‌کند؛ همان JWT کارمند دیگر به `P`
+   دسترسی ندارد (`404`) ولی `GET /api/me` همچنان `200` است.
+
+نمونهٔ کامل درخواست‌ها (شامل `428`/`412` و `409`) در
+[docs/requests/phase07-resource-authorization.http](docs/requests/phase07-resource-authorization.http) است.
+
 ## دموی CRUD و قرارداد عمومی
 
 1. `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` پاسخ `201`، شناسهٔ پروژه و هدر `Location` می‌دهد. نام پس از trim باید ۱ تا ۱۵۰ نویسه باشد. توضیح اختیاری و حداکثر ۲۰۰۰ نویسه است.
@@ -248,6 +298,8 @@ dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualif
 
 **هشدار: تست‌های یکپارچه جدول Projects دیتابیس تست را پاک می‌کنند.** فقط روی نمونهٔ محلی و دورریختنی کار کنید. پیش از اجرای کل مجموعه، در SQL Server یا LocalDB همان نمونه با دستور `CREATE DATABASE TaskFlow_Tests;` یک دیتابیس خالی بسازید. هر دو کلید اتصال باید تنظیم شده باشند. حساب تست را به دیتابیس تست محدود کنید. محافظ، نام دقیق `TaskFlow_Tests` را پیش از migration و پاک‌سازی بررسی می‌کند و اتصال فایل با `AttachDbFilename` مجاز نیست.
 
+تست‌های رقابت (`ResourceConcurrencyApiTests`) به دسترسی `VIEW SERVER STATE` (یا `VIEW SERVER PERFORMANCE STATE` در SQL Server 2022+) برای خواندن DMV نیاز دارند؛ در نبود این دسترسی صریحاً شکست می‌خورند و fallback ندارند.
+
 ```powershell
 dotnet user-secrets set 'ConnectionStrings:TaskFlowTests' 'Server=(localdb)\MSSQLLocalDB;Database=TaskFlow_Tests;Trusted_Connection=True;TrustServerCertificate=True' --project src/TaskFlow.API
 dotnet test TaskFlow.sln -c Release --no-build
@@ -259,8 +311,15 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 هم‌زمانی)، محافظت از آخرین `SuperAdmin`، Bootstrap و seed/migration هستند. برای جزئیات به
 [تحویلی‌های فاز ۶](docs/phase06-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۷ شامل ماتریس `ResourceAccessRules`، policy پویا (صحیح/خراب/ناشناخته)، سناریوی دو پروژه
+با نقش‌های محلی/سراسری، عدم نشت فهرست/`totalCount`، `If-Match` (`428`/`412`)، `409` وابستگی، لغو عضویت
+با همان JWT و رقابت واقعی با context/connection مستقل است. برای جزئیات به
+[تحویلی‌های فاز ۷](docs/phase07-deliverables.fa.md) مراجعه کنید.
+
 ## معماری و شواهد
 
+- [تصمیم ۰۰۱۱ — پذیرش Mapster برای نگاشت صریح اشیاء](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md)
+- [تحویلی‌های فاز ۰۷ — Policy پویا و مجوز مبتنی بر منبع](docs/phase07-deliverables.fa.md) و [تصمیم ۰۰۱۰ — Policy پویا و مجوز مبتنی بر منبع](docs/adr/0010-resource-authorization-and-dynamic-policies.md)
 - [تحویلی‌های فاز ۰۵ — Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸ — Claimها، تجمیع امن و Current User](docs/adr/0008-claims-and-current-user.md)
 - [تحویلی‌های فاز ۰۶ — RBAC، نقش‌ها، Permissionها و Grant موقت](docs/phase06-deliverables.fa.md) و [تصمیم ۰۰۰۹ — RBAC، نقش‌ها، Permissionها و Grant موقت](docs/adr/0009-rbac-roles-permissions-grants.md)
 - [تحویلی‌های فاز ۰۴ — صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
