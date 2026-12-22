@@ -11,7 +11,8 @@ using TaskFlow.Infrastructure.Persistence;
 namespace TaskFlow.Infrastructure.Identity;
 
 internal sealed class AccountService(TaskFlowDbContext db, UserManager<ApplicationUser> users,
-    SignInManager<ApplicationUser> signIn, IAccountMail mail, ITokenService tokens) : IAccountService
+    SignInManager<ApplicationUser> signIn, IAccountMail mail, ITokenService tokens,
+    IUserClaimsProvider claimsProvider) : IAccountService
 {
     private static Error Invalid => Error.Validation("auth.invalid", "Invalid account request or expired token.");
 
@@ -57,7 +58,8 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
         if (user is { IsActive: true, EmailConfirmed: true } &&
             (await signIn.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true)).Succeeded)
         {
-            return tokens.Generate(new TokenSubject(user.Id));
+            var claims = await claimsProvider.GetApprovedClaimsAsync(user.Id, cancellationToken);
+            return tokens.Generate(new TokenSubject(user.Id, claims.Roles, claims.Claims));
         }
         return Error.Unauthorized("auth.denied", "Invalid credentials.");
     }

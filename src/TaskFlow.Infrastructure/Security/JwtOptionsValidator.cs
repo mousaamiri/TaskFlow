@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using TaskFlow.Application.Common.Security;
 
 namespace TaskFlow.Infrastructure.Security;
 
@@ -29,6 +30,14 @@ internal sealed class JwtOptionsValidator : IValidateOptions<JwtOptions>
         if (options.MapInboundClaims)
         {
             failures.Add("Jwt:MapInboundClaims must be false for the current claim policy.");
+        }
+        if (!string.Equals(options.NameClaimType, CustomClaimTypes.Name, StringComparison.Ordinal))
+        {
+            failures.Add($"Jwt:NameClaimType must be '{CustomClaimTypes.Name}' for the current claim policy.");
+        }
+        if (!string.Equals(options.RoleClaimType, CustomClaimTypes.Role, StringComparison.Ordinal))
+        {
+            failures.Add($"Jwt:RoleClaimType must be '{CustomClaimTypes.Role}' for the current claim policy.");
         }
         if (options.IncludeErrorDetails)
         {
