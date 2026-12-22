@@ -5,6 +5,7 @@ using TaskFlow.API;
 using TaskFlow.API.Common;
 using TaskFlow.API.Middleware;
 using TaskFlow.Application;
+using TaskFlow.Application.Rbac;
 using TaskFlow.Infrastructure;
 using TaskFlow.Infrastructure.Persistence;
 
@@ -51,6 +52,29 @@ if (app.Environment.IsDevelopment())
 
     app.MapOpenApi();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TaskFlow API"));
+}
+
+// Explicit one-time operator bootstrap, for example:
+//   dotnet run --project src/TaskFlow.API -- --bootstrap-superadmin operator@example.com
+// It assigns SuperAdmin to a named, verified, existing account and refuses to run once one exists.
+var bootstrapIndex = Array.IndexOf(args, "--bootstrap-superadmin");
+if (bootstrapIndex >= 0)
+{
+    var email = bootstrapIndex + 1 < args.Length ? args[bootstrapIndex + 1] : null;
+    using var scope = app.Services.CreateScope();
+    var bootstrap = scope.ServiceProvider.GetRequiredService<IRbacBootstrap>();
+    var result = await bootstrap.BootstrapSuperAdminAsync(email, CancellationToken.None);
+    if (result.IsSuccess)
+    {
+        Console.WriteLine("SuperAdmin bootstrap completed.");
+    }
+    else
+    {
+        Console.Error.WriteLine($"Bootstrap failed: {result.Error!.Code} - {result.Error.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
 }
 
 app.UseHttpsRedirection();

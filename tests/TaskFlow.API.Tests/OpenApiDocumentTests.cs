@@ -99,9 +99,9 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
             && loginSecurity.GetArrayLength() > 0);
 
         var projectsGet = paths.GetProperty("/api/projects").GetProperty("get");
-        Assert.False(
-            projectsGet.TryGetProperty("security", out var projectsSecurity)
-            && projectsSecurity.GetArrayLength() > 0);
+        Assert.Contains(
+            projectsGet.GetProperty("security").EnumerateArray(),
+            requirement => requirement.TryGetProperty("Bearer", out _));
     }
 
     private static void AssertProblemDetailsResponse(JsonElement operation, string statusCode)

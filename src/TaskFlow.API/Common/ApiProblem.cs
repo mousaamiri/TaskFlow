@@ -17,6 +17,7 @@ internal static class ApiProblem
             ErrorType.PreconditionFailed => StatusCodes.Status412PreconditionFailed,
             ErrorType.PreconditionRequired => StatusCodes.Status428PreconditionRequired,
             ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
+            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
             _ => StatusCodes.Status500InternalServerError,
         };
 

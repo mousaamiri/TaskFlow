@@ -9,6 +9,7 @@ public enum ErrorType
     PreconditionFailed,
     PreconditionRequired,
     Unauthorized,
+    Forbidden,
 }
 
 /// <summary>An expected failure with a stable code.</summary>
@@ -20,6 +21,7 @@ public sealed record Error(ErrorType Type, string Code, string Message, string? 
     public static Error PreconditionFailed(string code, string message, string? propertyName = null) => new(ErrorType.PreconditionFailed, code, message, propertyName);
     public static Error PreconditionRequired(string code, string message, string? propertyName = null) => new(ErrorType.PreconditionRequired, code, message, propertyName);
     public static Error Unauthorized(string code, string message, string? propertyName = null) => new(ErrorType.Unauthorized, code, message, propertyName);
+    public static Error Forbidden(string code, string message, string? propertyName = null) => new(ErrorType.Forbidden, code, message, propertyName);
 }
 
 /// <summary>Outcome of an operation without a value.</summary>
