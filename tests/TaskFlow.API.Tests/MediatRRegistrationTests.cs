@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using TaskFlow.API.Tests.Infrastructure;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
+using TaskFlow.Application.Auth.GetCurrentUser;
 using TaskFlow.Application.Behaviors;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Contracts;
@@ -45,8 +46,11 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<ResendConfirmation, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ForgotPassword, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ResetPassword, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<GetCurrentUserQuery, Result<CurrentUserDto>>>());
 
         Assert.NotNull(provider.GetService<ITokenService>());
+        Assert.NotNull(provider.GetService<IUserClaimsProvider>());
+        Assert.NotNull(provider.GetService<ICurrentUser>());
         Assert.NotNull(provider.GetService<IValidateOptions<JwtOptions>>());
         var jwtOptions = provider.GetRequiredService<IOptions<JwtOptions>>();
         Assert.Equal(JwtTestConfiguration.Issuer, jwtOptions.Value.Issuer);

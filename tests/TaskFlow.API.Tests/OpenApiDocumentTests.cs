@@ -81,6 +81,14 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
         Assert.True(meGet.GetProperty("responses").TryGetProperty("401", out _));
         AssertProblemDetailsResponse(meGet, "401");
 
+        var meSchema = root.GetProperty("components").GetProperty("schemas").GetProperty("MeResponse");
+        var meProperties = meSchema.GetProperty("properties");
+        Assert.True(meProperties.TryGetProperty("userId", out _));
+        Assert.True(meProperties.TryGetProperty("userName", out _));
+        Assert.True(meProperties.TryGetProperty("isAuthenticated", out _));
+        Assert.True(meProperties.TryGetProperty("roles", out _));
+        Assert.True(meProperties.TryGetProperty("claims", out _));
+
         var loginPost = paths.GetProperty("/api/auth/login").GetProperty("post");
         Assert.True(loginPost.GetProperty("responses").TryGetProperty("200", out _));
         Assert.True(loginPost.GetProperty("responses").TryGetProperty("401", out _));

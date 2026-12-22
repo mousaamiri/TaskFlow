@@ -39,9 +39,9 @@ public static class DependencyInjection
                 {
                     OnTokenValidated = context =>
                     {
-                        if (string.IsNullOrEmpty(context.Principal?.FindFirst("sub")?.Value))
+                        if (!SubjectClaimValidator.IsValid(context.Principal))
                         {
-                            context.Fail("Token is missing the required 'sub' claim.");
+                            context.Fail("Token does not contain a single valid subject claim.");
                         }
 
                         return Task.CompletedTask;
@@ -83,6 +83,7 @@ public static class DependencyInjection
         services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromHours(24));
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped<ITokenService, JwtTokenService>();
+        services.AddScoped<IUserClaimsProvider, UserClaimsProvider>();
         services.AddScoped<IAccountMail, AccountMail>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();

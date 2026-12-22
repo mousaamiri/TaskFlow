@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
+using TaskFlow.API.Authentication;
 using TaskFlow.API.Common;
 using TaskFlow.API.OpenApi;
+using TaskFlow.Application.Abstractions;
 
 namespace TaskFlow.API;
 
@@ -34,6 +36,7 @@ public static class DependencyInjection
             });
 
         services.AddAuthorization();
+        services.AddScoped<ICurrentUser, CurrentUser>();
 
         services.AddOpenApi(options =>
         {

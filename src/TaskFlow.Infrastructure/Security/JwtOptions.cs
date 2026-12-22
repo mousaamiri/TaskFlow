@@ -1,3 +1,5 @@
+using TaskFlow.Application.Common.Security;
+
 namespace TaskFlow.Infrastructure.Security;
 
 internal sealed class JwtOptions
@@ -10,8 +12,8 @@ internal sealed class JwtOptions
     public int ClockSkewSeconds { get; set; } = 30;
     public string ActiveKeyId { get; set; } = string.Empty;
     public bool MapInboundClaims { get; set; } = false;
-    public string NameClaimType { get; set; } = "sub";
-    public string RoleClaimType { get; set; } = "role";
+    public string NameClaimType { get; set; } = CustomClaimTypes.Name;
+    public string RoleClaimType { get; set; } = CustomClaimTypes.Role;
     public bool IncludeErrorDetails { get; set; } = false;
     public List<JwtSigningKey> SigningKeys { get; set; } = [];
 }

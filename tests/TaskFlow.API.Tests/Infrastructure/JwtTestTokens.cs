@@ -20,7 +20,26 @@ internal static class JwtTestTokens
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            userId,
+            ClaimsForUser(userId),
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithClaims(Guid userId, IReadOnlyDictionary<string, object> extraClaims)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var claims = ClaimsForUser(userId);
+        foreach (var (type, value) in extraClaims)
+        {
+            claims[type] = value;
+        }
+
+        return Create(
+            claims,
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -33,7 +52,7 @@ internal static class JwtTestTokens
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            userId,
+            ClaimsForUser(userId),
             issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -46,7 +65,7 @@ internal static class JwtTestTokens
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            userId,
+            ClaimsForUser(userId),
             JwtTestConfiguration.Issuer,
             audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -58,7 +77,7 @@ internal static class JwtTestTokens
     public static string CreateWithExpiration(Guid userId, DateTimeOffset issuedAt, DateTimeOffset expires)
     {
         return Create(
-            userId,
+            ClaimsForUser(userId),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -71,7 +90,7 @@ internal static class JwtTestTokens
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            userId,
+            ClaimsForUser(userId),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -111,7 +130,35 @@ internal static class JwtTestTokens
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            null,
+            ClaimsForUser(null),
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithSubject(string? subject)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Create(
+            ClaimsForSubject(subject),
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithDuplicateSubject(Guid userId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var claims = ClaimsForUser(null);
+        claims["sub"] = new[] { userId.ToString(), Guid.NewGuid().ToString() };
+        return Create(
+            claims,
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -126,7 +173,7 @@ internal static class JwtTestTokens
         using var other = RSA.Create(2048);
         var key = new RsaSecurityKey(other) { KeyId = JwtTestConfiguration.Kid };
         return Create(
-            userId,
+            ClaimsForUser(userId),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             key,
@@ -141,7 +188,7 @@ internal static class JwtTestTokens
         var key = new SymmetricSecurityKey(
             Encoding.UTF8.GetBytes("taskflow-tests-only-symmetric-signing-secret-0123456789"));
         return Create(
-            userId,
+            ClaimsForUser(userId),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             key,
@@ -160,14 +207,7 @@ internal static class JwtTestTokens
         return string.Join('.', parts);
     }
 
-    private static string Create(
-        Guid? userId,
-        string issuer,
-        string audience,
-        SecurityKey signingKey,
-        string algorithm,
-        DateTimeOffset issuedAt,
-        DateTimeOffset? expires)
+    private static Dictionary<string, object> ClaimsForUser(Guid? userId)
     {
         var claims = new Dictionary<string, object>
         {
@@ -178,6 +218,32 @@ internal static class JwtTestTokens
             claims["sub"] = userId.Value.ToString();
         }
 
+        return claims;
+    }
+
+    private static Dictionary<string, object> ClaimsForSubject(string? subject)
+    {
+        var claims = new Dictionary<string, object>
+        {
+            ["jti"] = Guid.NewGuid().ToString("N"),
+        };
+        if (subject is not null)
+        {
+            claims["sub"] = subject;
+        }
+
+        return claims;
+    }
+
+    private static string Create(
+        Dictionary<string, object> claims,
+        string issuer,
+        string audience,
+        SecurityKey signingKey,
+        string algorithm,
+        DateTimeOffset issuedAt,
+        DateTimeOffset? expires)
+    {
         var descriptor = new SecurityTokenDescriptor
         {
             Issuer = issuer,

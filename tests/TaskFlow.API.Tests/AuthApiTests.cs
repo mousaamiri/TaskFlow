@@ -87,7 +87,11 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, meResponse.StatusCode);
         var me = await meResponse.Content.ReadFromJsonAsync<MeResponse>();
         Assert.NotNull(me);
-        Assert.Equal(user.Id.ToString(), me.UserId);
+        Assert.Equal(user.Id, me.UserId);
+        Assert.Equal("Sam", me.UserName);
+        Assert.True(me.IsAuthenticated);
+        Assert.Empty(me.Roles);
+        Assert.Contains(me.Claims, claim => claim.Type == "email_verified" && claim.Value == "true");
     }
 
     private sealed class TestMail : IAccountMail

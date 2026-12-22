@@ -36,7 +36,7 @@ public sealed class JwtOptionsValidatorTests
             ClockSkewSeconds = skew,
             ActiveKeyId = activeKeyId,
             MapInboundClaims = mapInboundClaims,
-            NameClaimType = "sub",
+            NameClaimType = "name",
             RoleClaimType = "role",
             IncludeErrorDetails = includeErrorDetails,
             SigningKeys = signingKeys ?? [JwtTestConfiguration.CreateSigningKeyOptions()],
@@ -221,6 +221,24 @@ public sealed class JwtOptionsValidatorTests
         AssertFails(
             Build(mapInboundClaims: true),
             "Jwt:MapInboundClaims must be false for the current claim policy.");
+    }
+
+    [Fact]
+    public void Rejects_unexpected_name_claim_type()
+    {
+        var options = Build();
+        options.NameClaimType = "sub";
+
+        AssertFails(options, "Jwt:NameClaimType must be 'name' for the current claim policy.");
+    }
+
+    [Fact]
+    public void Rejects_unexpected_role_claim_type()
+    {
+        var options = Build();
+        options.RoleClaimType = "http://schemas.microsoft.com/ws/2008/06/identity/claims/role";
+
+        AssertFails(options, "Jwt:RoleClaimType must be 'role' for the current claim policy.");
     }
 
     [Fact]

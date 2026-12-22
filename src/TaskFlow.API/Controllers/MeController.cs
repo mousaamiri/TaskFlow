@@ -1,25 +1,25 @@
+using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TaskFlow.API.Common;
 using TaskFlow.API.Contracts;
+using TaskFlow.Application.Auth.GetCurrentUser;
 
 namespace TaskFlow.API.Controllers;
 
 [ApiController]
 [Route("api/me")]
-public sealed class MeController : ControllerBase
+public sealed class MeController(ISender sender) : ControllerBase
 {
     [HttpGet]
     [Authorize]
     [ProducesResponseType(typeof(MeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
-    public IActionResult Get()
+    public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
-        var userId = User.FindFirst("sub")?.Value;
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Challenge();
-        }
-
-        return Ok(new MeResponse(userId));
+        var result = await sender.Send(new GetCurrentUserQuery(), cancellationToken);
+        return result.IsSuccess
+            ? Ok(MeResponse.From(result.Value))
+            : ApiProblem.FromError(result.Error!, HttpContext);
     }
 }

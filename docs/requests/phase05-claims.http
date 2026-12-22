@@ -1,0 +1,84 @@
+@baseUrl = http://localhost:5025
+@email = demo-user@example.com
+@password = Str0ng!Passw0rd
+@accessToken = <paste-access-token-from-login>
+
+# Phase 05 — Claims demo (sanitized; no real tokens or secrets).
+# Prerequisites:
+# 1. The API is running in Development with a valid JWT signing key and an existing confirmed user.
+# 2. The demo user has:
+#    - a user claim in AspNetUserClaims: department = Engineering
+#    - role membership in AspNetUserRoles: Employee
+#    - a role claim in AspNetRoleClaims: organizational_scope = Internal
+#    - a UserProfile row with DisplayName = demo-user (used for the generated "name" claim)
+# 3. The custom claim email_verified is generated server-side from AspNetUsers.EmailConfirmed.
+#
+# This file does not assign claims. Claim assignment is demonstrated in the integration tests
+# (tests/TaskFlow.API.Tests/ClaimsApiTests.cs) and with the read-only SQL queries below.
+#
+# Read-only SQL inspection (never select PasswordHash, SecurityStamp, ConcurrencyStamp, tokens or keys):
+#   SELECT u.Email, uc.ClaimType, uc.ClaimValue
+#   FROM AspNetUserClaims uc JOIN AspNetUsers u ON u.Id = uc.UserId;
+#   SELECT u.Email, r.Name AS RoleName
+#   FROM AspNetUserRoles ur JOIN AspNetUsers u ON u.Id = ur.UserId JOIN AspNetRoles r ON r.Id = ur.RoleId;
+#   SELECT r.Name AS RoleName, rc.ClaimType, rc.ClaimValue
+#   FROM AspNetRoleClaims rc JOIN AspNetRoles r ON r.Id = rc.RoleId;
+
+### Login (200, body { accessToken, tokenType: "Bearer", expiresAtUtc })
+# Copy "accessToken" into @accessToken above.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Current identity with claims (200)
+# Expected shape:
+# {
+#   "userId": "<guid>",
+#   "userName": "demo-user",
+#   "isAuthenticated": true,
+#   "roles": ["Employee"],
+#   "claims": [
+#     { "type": "department", "value": "Engineering" },
+#     { "type": "email_verified", "value": "true" },
+#     { "type": "organizational_scope", "value": "Internal" }
+#   ]
+# }
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{accessToken}}
+
+### Current identity without token (401, application/problem+json, code = auth.unauthorized)
+GET {{baseUrl}}/api/me
+
+### Current identity with malformed token (401)
+GET {{baseUrl}}/api/me
+Authorization: Bearer not-a-jwt
+
+### Current identity with a token whose subject is not a Guid (401)
+# Covered by JwtApiTests.Token_with_invalid_guid_subject_returns_401_problem.
+GET {{baseUrl}}/api/me
+Authorization: Bearer <token-with-invalid-sub>
+
+### Current identity with a token whose subject is Guid.Empty (401)
+# Covered by JwtApiTests.Token_with_empty_guid_subject_returns_401_problem.
+GET {{baseUrl}}/api/me
+Authorization: Bearer <token-with-empty-guid-sub>
+
+### Current identity with duplicate subject claims (401)
+# Covered by JwtApiTests.Token_with_duplicate_subject_returns_401_problem.
+GET {{baseUrl}}/api/me
+Authorization: Bearer <token-with-duplicate-sub>
+
+### Public endpoint still works without a token (200)
+GET {{baseUrl}}/openapi/v1.json
+
+# Inspecting the JWT payload locally (no third-party websites):
+#   $token = '<accessToken>'
+#   $payload = $token.Split('.')[1].Replace('-', '+').Replace('_', '/')
+#   while ($payload.Length % 4) { $payload += '=' }
+#   [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json
+# Compare each approved claim with its source in the SQL queries above.
+# Remember: JWT payload is Base64URL-encoded, not encrypted; never put secrets in it.
