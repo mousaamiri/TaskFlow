@@ -1,15 +1,17 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
 using TaskFlow.Domain.Users;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.Infrastructure.Identity;
 
 internal sealed class AccountService(TaskFlowDbContext db, UserManager<ApplicationUser> users,
-    SignInManager<ApplicationUser> signIn, IAccountMail mail) : IAccountService
+    SignInManager<ApplicationUser> signIn, IAccountMail mail, ITokenService tokens) : IAccountService
 {
     private static Error Invalid => Error.Validation("auth.invalid", "Invalid account request or expired token.");
 
@@ -48,16 +50,16 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
         return Result.Success();
     }
 
-    public async Task<Result> LoginAsync(Login request, CancellationToken cancellationToken)
+    public async Task<Result<AccessToken>> LoginAsync(Login request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByEmailAsync(request.Email);
         if (user is { IsActive: true, EmailConfirmed: true } &&
             (await signIn.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true)).Succeeded)
         {
-            return Result.Success();
+            return tokens.Generate(new TokenSubject(user.Id));
         }
-        return Error.Validation("auth.denied", "Invalid credentials.");
+        return Error.Unauthorized("auth.denied", "Invalid credentials.");
     }
 
     public async Task<Result> ConfirmAsync(ConfirmEmail request, CancellationToken cancellationToken)

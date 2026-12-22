@@ -1,5 +1,7 @@
 # فاز ۳ — حساب کاربری، Identity و اعتبارسنجی FluentValidation
 
+> **یادداشت:** این سند وضعیت فاز ۳ را ثبت می‌کند؛ تغییرات فاز ۴ (صدور و اعتبارسنجی Bearer/JWT) در [تحویلی‌های فاز ۴](phase04-deliverables.fa.md) آمده است.
+
 شاخه `feature/p03-identity` از `develop` در `a6aa760` ایجاد شده است. این سند وضعیت **شاخهٔ کاری** را
 نشان می‌دهد و انتشار رسمی نیست. مرجع معماری کلی `docs/Architecture.fa.md` و مرجع تکلیف
 `TaskFlow Internship Project Brief.pdf` است.

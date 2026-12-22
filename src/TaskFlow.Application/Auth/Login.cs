@@ -1,6 +1,9 @@
+using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Contracts;
+
 namespace TaskFlow.Application.Auth;
 
-public sealed class Login : AuthCommand
+public sealed class Login : AuthCommand, ICommand<AccessToken>
 {
     public required string Password { get; init; }
 }

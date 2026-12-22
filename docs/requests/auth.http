@@ -1,0 +1,78 @@
+@baseUrl = http://localhost:5025
+@email = user@example.com
+@password = Str0ng!Passw0rd
+@accessToken = <paste-access-token-from-login>
+
+# Prerequisites:
+# - Confirmation and password-reset emails require SMTP settings (Smtp:Host, Smtp:Port, Smtp:Username,
+#   Smtp:Password, Smtp:From) in user-secrets or environment variables (see README / Phase 03 docs).
+#   Without SMTP, the confirmation token is never delivered and register/confirm-email cannot complete.
+
+### Register (202, even if account already exists)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "displayName": "Demo User",
+  "department": "Engineering",
+  "password": "{{password}}"
+}
+
+### Confirm email (204) - token comes from the confirmation email body, not a URL
+POST {{baseUrl}}/api/auth/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "token": "<confirmation-token>"
+}
+
+### Login (200, body { accessToken, tokenType: "Bearer", expiresAtUtc }); invalid credentials 401 (code = auth.denied)
+# Copy "accessToken" from the response into @accessToken above.
+# Rate limit (30 requests/min per IP): exceeding it returns 429 application/problem+json with code = rate.limited.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Login with wrong password (401, code = auth.denied)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "Wr0ng!Passw0rd"
+}
+
+### Current identity (200, body { userId }); requires a valid Bearer token
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{accessToken}}
+
+### Current identity without token (401, code = auth.unauthorized, application/problem+json)
+GET {{baseUrl}}/api/me
+
+### Current identity with malformed token (401, code = auth.unauthorized)
+GET {{baseUrl}}/api/me
+Authorization: Bearer not-a-jwt
+
+### Current identity with non-Bearer scheme (401, code = auth.unauthorized)
+GET {{baseUrl}}/api/me
+Authorization: Basic dXNlcjpwYXNz
+
+### Current identity with tampered token (401, code = auth.unauthorized)
+# Change any character in the signature segment of a valid token.
+GET {{baseUrl}}/api/me
+Authorization: Bearer <valid-token-with-one-changed-signature-char>
+
+### Current identity with expired token (401, code = auth.unauthorized)
+# Practical helper: temporarily set Jwt:AccessTokenLifetimeSeconds=1 (minimum allowed), restart the API,
+# login, wait more than (1 + ClockSkew=30) seconds, then call /api/me. Expected 401 (code = auth.unauthorized).
+GET {{baseUrl}}/api/me
+Authorization: Bearer <expired-token>
+
+### Public endpoint without token still works (200)
+GET {{baseUrl}}/openapi/v1.json

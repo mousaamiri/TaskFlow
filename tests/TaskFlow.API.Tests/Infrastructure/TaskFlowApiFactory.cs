@@ -18,6 +18,7 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
+        JwtTestConfiguration.Apply(builder);
         builder.ConfigureServices((context, services) =>
         {
             var connectionString = context.Configuration.GetConnectionString("TaskFlowTests")

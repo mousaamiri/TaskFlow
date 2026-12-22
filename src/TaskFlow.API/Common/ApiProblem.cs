@@ -16,6 +16,7 @@ internal static class ApiProblem
             ErrorType.Conflict => StatusCodes.Status409Conflict,
             ErrorType.PreconditionFailed => StatusCodes.Status412PreconditionFailed,
             ErrorType.PreconditionRequired => StatusCodes.Status428PreconditionRequired,
+            ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
             _ => StatusCodes.Status500InternalServerError,
         };
 
@@ -47,10 +48,13 @@ internal static class ApiProblem
     private static string ReasonPhrase(int status) => status switch
     {
         StatusCodes.Status400BadRequest => "Bad Request",
+        StatusCodes.Status401Unauthorized => "Unauthorized",
+        StatusCodes.Status403Forbidden => "Forbidden",
         StatusCodes.Status404NotFound => "Not Found",
         StatusCodes.Status409Conflict => "Conflict",
         StatusCodes.Status412PreconditionFailed => "Precondition Failed",
         StatusCodes.Status428PreconditionRequired => "Precondition Required",
+        StatusCodes.Status429TooManyRequests => "Too Many Requests",
         _ => "Internal Server Error",
     };
 }

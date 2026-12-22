@@ -1,6 +1,8 @@
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.API;
+using TaskFlow.API.Common;
 using TaskFlow.API.Middleware;
 using TaskFlow.Application;
 using TaskFlow.Infrastructure;
@@ -19,6 +21,16 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.HttpContext.Response.ContentType = ApiProblem.ContentType;
+        await context.HttpContext.Response.WriteAsync(
+            JsonSerializer.Serialize(
+                ApiProblem.Create(429, "rate.limited", "Too many requests.", context.HttpContext),
+                JsonSerializerOptions.Web),
+            cancellationToken);
+    };
 });
 
 var app = builder.Build();
@@ -43,7 +55,10 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseRouting();
+app.UseAuthentication();
+app.UseMiddleware<AuthenticationProblemMiddleware>();
 app.UseRateLimiter();
+app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
