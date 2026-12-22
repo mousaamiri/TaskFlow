@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using TaskFlow.API.Tests.Infrastructure;
 
 namespace TaskFlow.API.Tests;
 
@@ -17,15 +18,19 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
     private const string IfMatchDescription =
         "Copy the ETag returned by GET /api/projects/{id}, including the surrounding double quotes.";
 
-    [Fact]
-    public async Task OpenApi_document_documents_project_concurrency_headers()
-    {
-        using var host = _factory.WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> CreateHost() =>
+        _factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("Database:MigrateOnStartup", "false");
             builder.UseSetting("ConnectionStrings:TaskFlow", "Server=localhost;Database=OpenApiOnly;Integrated Security=True;TrustServerCertificate=True");
+            JwtTestConfiguration.Apply(builder);
         });
+
+    [Fact]
+    public async Task OpenApi_document_documents_project_concurrency_headers()
+    {
+        using var host = CreateHost();
         using var client = host.CreateClient();
         var response = await client.GetAsync("/openapi/v1.json");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -49,6 +54,57 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
         Assert.DoesNotContain("rowVersion", document.RootElement.GetProperty("components").GetProperty("schemas").GetRawText());
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("get"), "If-Match"));
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("post"), "If-Match"));
+    }
+
+    [Fact]
+    public async Task OpenApi_document_documents_bearer_authentication()
+    {
+        using var host = CreateHost();
+        using var client = host.CreateClient();
+        var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+
+        var bearer = root.GetProperty("components").GetProperty("securitySchemes").GetProperty("Bearer");
+        Assert.Equal("http", bearer.GetProperty("type").GetString());
+        Assert.Equal("bearer", bearer.GetProperty("scheme").GetString());
+        Assert.Equal("JWT", bearer.GetProperty("bearerFormat").GetString());
+
+        var paths = root.GetProperty("paths");
+        var meGet = paths.GetProperty("/api/me").GetProperty("get");
+        Assert.Contains(
+            meGet.GetProperty("security").EnumerateArray(),
+            requirement => requirement.TryGetProperty("Bearer", out _));
+        Assert.True(meGet.GetProperty("responses").TryGetProperty("200", out _));
+        Assert.True(meGet.GetProperty("responses").TryGetProperty("401", out _));
+        AssertProblemDetailsResponse(meGet, "401");
+
+        var loginPost = paths.GetProperty("/api/auth/login").GetProperty("post");
+        Assert.True(loginPost.GetProperty("responses").TryGetProperty("200", out _));
+        Assert.True(loginPost.GetProperty("responses").TryGetProperty("401", out _));
+        AssertProblemDetailsResponse(loginPost, "401");
+        AssertProblemDetailsResponse(loginPost, "429");
+        Assert.False(
+            loginPost.TryGetProperty("security", out var loginSecurity)
+            && loginSecurity.GetArrayLength() > 0);
+
+        var projectsGet = paths.GetProperty("/api/projects").GetProperty("get");
+        Assert.False(
+            projectsGet.TryGetProperty("security", out var projectsSecurity)
+            && projectsSecurity.GetArrayLength() > 0);
+    }
+
+    private static void AssertProblemDetailsResponse(JsonElement operation, string statusCode)
+    {
+        var response = operation.GetProperty("responses").GetProperty(statusCode);
+        var content = response.GetProperty("content");
+        Assert.True(
+            content.TryGetProperty("application/problem+json", out var mediaType),
+            $"Expected the {statusCode} response to document 'application/problem+json'. Actual content: {content.GetRawText()}");
+        var schema = mediaType.GetProperty("schema");
+        Assert.Contains("ProblemDetails", schema.GetRawText(), StringComparison.Ordinal);
     }
 
     private static void AssertIfMatchHeader(JsonElement operation)

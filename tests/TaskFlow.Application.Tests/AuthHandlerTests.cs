@@ -1,6 +1,7 @@
 using Moq;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
 
 namespace TaskFlow.Application.Tests;
 
@@ -30,12 +31,29 @@ public sealed class AuthHandlerTests
         var request = new Login { Email = "sam@example.com", Password = "Strong!Password1" };
         _accounts
             .Setup(accounts => accounts.LoginAsync(request, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Error.Validation("auth.denied", "Invalid credentials."));
+            .ReturnsAsync(Result<AccessToken>.Failure([Error.Unauthorized("auth.denied", "Invalid credentials.")]));
 
         var response = await CreateSut().Handle(request, CancellationToken.None);
 
         Assert.False(response.IsSuccess);
         Assert.Equal("auth.denied", response.Error!.Code);
+        Assert.Equal(ErrorType.Unauthorized, response.Error.Type);
+    }
+
+    [Fact]
+    public async Task Login_propagates_the_issued_access_token()
+    {
+        var request = new Login { Email = "sam@example.com", Password = "Strong!Password1" };
+        var token = new AccessToken("header.payload.signature", DateTimeOffset.UtcNow.AddMinutes(10));
+        _accounts
+            .Setup(accounts => accounts.LoginAsync(request, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<AccessToken>.Success(token));
+
+        var response = await CreateSut().Handle(request, CancellationToken.None);
+
+        Assert.True(response.IsSuccess);
+        Assert.Equal(token, response.Value);
+        _accounts.Verify(accounts => accounts.LoginAsync(request, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

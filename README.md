@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۴: صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
+
 [فاز ۳: راه‌اندازی Identity، قرارداد API و وضعیت آزمون‌ها](docs/phase03-deliverables.fa.md)
 
 ## فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
@@ -35,16 +37,19 @@ EF Core / SQL Server          (پیاده‌سازی در Infrastructure)
 ```text
 src/TaskFlow.Application/
   Abstractions/    ICommand, ICommand<TResponse>, IQuery<TResponse>, ICommandHandler, IQueryHandler,
-                   IProjectReader, IProjectRepository, IUnitOfWork, IAccountService
+                   IProjectReader, IProjectRepository, IUnitOfWork, IAccountService, ITokenService
   Behaviors/       ValidationBehavior<TRequest,TResponse>, UnitOfWorkBehavior<TRequest,TResponse>
   Common/          Result, Result<T>, Error, ErrorType
-  Contracts/       ProjectDto, PagedResult<T>
+  Contracts/       ProjectDto, PagedResult<T>, AccessToken, TokenSubject
   Projects/
     Commands/      CreateProject/, UpdateProject/, DeleteProject/  (…Command.cs، …CommandHandler.cs، …CommandValidator.cs)
     Queries/       GetProjectById/, GetProjects/                   (…Query.cs، …QueryHandler.cs، …QueryValidator.cs)
   Auth/            AuthCommand.cs، AuthHandler.cs، AuthValidators.cs، Register/Login/ConfirmEmail/
                    ResendConfirmation/ForgotPassword/ResetPassword
   DependencyInjection.cs  (AddMediatR + Assembly Scanning + دو Behavior + AddValidatorsFromAssembly)
+
+src/TaskFlow.Infrastructure/Security/
+  JwtOptions, JwtSigningKey, JwtKeyMaterial, JwtTokenService, JwtOptionsValidator
 ```
 
 - هر Request فقط یک مارکر است (`ICommand`، `ICommand<TResponse>` یا `IQuery<TResponse>`) و Handler آن
@@ -71,9 +76,24 @@ src/TaskFlow.Application/
 ## فاز ۳ — Identity و FluentValidation
 
 فاز ۳ حساب کاربری (ثبت‌نام، ورود، تأیید ایمیل، بازنشانی رمز، قفل حساب، Rate Limit) و بازنویسی
-اعتبارسنجی روی FluentValidation را اضافه می‌کند. صدور JWT، Refresh Token و مجوزدهی مبتنی بر نقش
-مطابق نقشهٔ راه در فازهای بعدی (فاز ۴ به بعد) پیاده‌سازی می‌شوند. معماری اعتبارسنجی، ثبت DI،
+اعتبارسنجی روی FluentValidation را اضافه می‌کند. Refresh Token، Logout و مجوزدهی مبتنی بر نقش
+مطابق نقشهٔ راه در فازهای بعدی پیاده‌سازی می‌شوند. معماری اعتبارسنجی، ثبت DI،
 راهبرد آزمون‌ها و شواهد اجرا در [تحویلی‌های فاز ۳](docs/phase03-deliverables.fa.md) آمده است.
+
+## فاز ۴ — صدور و اعتبارسنجی Bearer (JWT با RS256)
+
+فاز ۴ پس از ورود موفق یک Access Token امضاشده با **RS256** صادر می‌کند و آن را در درخواست‌های بعدی
+اعتبارسنجی می‌نماید. پاسخ `login` از `204` به **`200`** با بدنهٔ
+`{ "accessToken": "...", "tokenType": "Bearer", "expiresAtUtc": "..." }` تغییر کرد. Endpoint
+محافظت‌شدهٔ `GET /api/me` با `[Authorize]` فقط هویت authenticated را بررسی می‌کند و `{ "userId": "..." }`
+برمی‌گرداند؛ نبود یا نامعتبر بودن توکن `401` با `application/problem+json` و کد `auth.unauthorized`
+می‌دهد. Issuer=`TaskFlow`، Audience=`TaskFlow.API`، عمر توکن ۶۰۰ ثانیه (۱۰ دقیقه) و Clock Skew ۳۰ ثانیه
+است. توکن‌ها Stateless هستند و تا پیش از `exp` قابل ابطال نیستند (Logout و Revocation در فاز ۴ وجود ندارند). **AccessVersion به‌صراحت به تعویق افتاد**؛ هیچ claim/ستون/Migration برای آن اضافه نشد. جزئیات،
+نمودارها و سناریوهای منفی در [تحویلی‌های فاز ۴](docs/phase04-deliverables.fa.md) و تصمیم‌های
+[۰۰۰۴](docs/adr/0004-jwt-strategy-and-token-generation.md)،
+[۰۰۰۵](docs/adr/0005-signing-keys-and-secret-management.md)،
+[۰۰۰۶](docs/adr/0006-lifetime-claims-issuer-audience.md) و
+[۰۰۰۷](docs/adr/0007-bearer-validation-and-authentication-pipeline.md) آمده است.
 
 ## پیش‌نیازها
 
@@ -81,6 +101,10 @@ src/TaskFlow.Application/
 - SQL Server 2022 محلی یا LocalDB روی ویندوز. EF Core و ابزار محلی `dotnet-ef` نسخهٔ `10.0.16` هستند.
 - MediatR نسخهٔ `12.5.0` (Apache-2.0) برای CQRS؛ نسخه‌های ۱۳+ که RPL-1.5/مجوز تجاری دارند استفاده نشده‌اند.
 - FluentValidation و `FluentValidation.DependencyInjectionExtensions` نسخهٔ `12.2.0` برای اعتبارسنجی درخواست‌ها؛ بسته‌های Microsoft نسخهٔ `10.0.16` هستند و `dotnet package list --vulnerable --include-transitive` آسیب‌پذیری گزارش نمی‌کند.
+- احراز هویت JWT با `Microsoft.AspNetCore.Authentication.JwtBearer` نسخهٔ `10.0.16` و
+  `Microsoft.IdentityModel.JsonWebTokens` / `Microsoft.IdentityModel.Tokens` نسخهٔ `8.19.2`؛ کلیدهای امضا
+  در مخزن نیستند.
+- فرستندهٔ SMTP برای ایمیل تأیید و بازنشانی رمز: بخش `Smtp` (`Host`، `Port` پیش‌فرض ۵۸۷، `Username`، `Password`، `From`) در User Secrets یا متغیر محیطی؛ بدون آن توکن تأیید ایمیل ارسال نمی‌شود.
 - Moq نسخهٔ `4.21.0` (BSD-3-Clause) فقط برای تست‌های لایهٔ Application؛ هیچ وابستگی زمان اجرا اضافه نمی‌کند.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 
@@ -102,7 +126,42 @@ dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile htt
 
 در Bash برای تعیین محیط از `export ASPNETCORE_ENVIRONMENT=Development` استفاده کنید. به‌جای User Secrets می‌توانید متغیرهای محیطی `ConnectionStrings__TaskFlow` و `ConnectionStrings__TaskFlowTests` را تنظیم کنید. `.env.example` الگو است؛ برنامه `.env` را خودکار نمی‌خواند.
 
+### پیکربندی JWT و کلید امضا (فاز ۴)
+
+بخش `Jwt` در `appsettings.json` فقط مقادیر غیرحساس دارد (`Issuer`، `Audience`،
+`AccessTokenLifetimeSeconds=600`، `ClockSkewSeconds=30`، `ActiveKeyId`، `MapInboundClaims=false`،
+`NameClaimType=sub`، `RoleClaimType=role`، `IncludeErrorDetails=false`). **هیچ کلید خصوصی یا عمومی
+واقعی در مخزن نیست.** `NameClaimType`/`RoleClaimType` فقط نقشه‌برداری `ClaimsPrincipal` را تعیین می‌کنند؛ صدور فعلی claim نام یا نقش تولید نمی‌کند و نقش‌ها در فاز ۶ اضافه می‌شوند. یک جفت کلید RSA ۲۰۴۸ بیتی بسازید و فقط در User Secrets یا متغیر محیطی قرار دهید:
+
+```powershell
+$rsa = [System.Security.Cryptography.RSA]::Create(2048)
+$priv = $rsa.ExportPkcs8PrivateKeyPem()
+$pub  = $rsa.ExportSubjectPublicKeyInfoPem()
+dotnet user-secrets set 'Jwt:SigningKeys:0:Kid' 'taskflow-dev-1' --project src/TaskFlow.API
+dotnet user-secrets set 'Jwt:SigningKeys:0:Algorithm' 'RS256' --project src/TaskFlow.API
+dotnet user-secrets set 'Jwt:SigningKeys:0:PrivateKeyPem' $priv --project src/TaskFlow.API
+dotnet user-secrets set 'Jwt:SigningKeys:0:PublicKeyPem' $pub --project src/TaskFlow.API
+dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFlow.API
+```
+
+در محیط عملیاتی همین مقادیر را با متغیرهای محیطی (جداکنندهٔ `__`، مانند
+`Jwt__SigningKeys__0__PrivateKeyPem`) یا یک secret store تأمین کنید. `JwtOptionsValidator` با
+`ValidateOnStart` پیکربندی نامعتبر را پیش از سرویس‌دهی رد می‌کند: نبود Issuer/Audience/کلید، کلید نامعتبر/کوتاه‌تر از ۲۰۴۸ بیت، نبود یا تعدد کلید فعال، عدم تطابق `ActiveKeyId`، `Kid` تکراری، الگوریتم غیر `RS256`، عدم تطابق جفت‌کلید عمومی/خصوصی کلید فعال، وجود کلید خصوصی در PEM عمومی، `MapInboundClaims=true`، `IncludeErrorDetails=true` و بازهٔ نامعتبر عمر/skew. PEM با `\n` تحت‌اللفظی نیز نرمال‌سازی می‌شود تا مقادیر سبک `.env` کار کنند. `.env.example` فقط placeholder دارد.
+
 در Development: [Swagger UI](http://localhost:5025/swagger) · [OpenAPI JSON](http://localhost:5025/openapi/v1.json) · [نمونه درخواست‌ها](docs/requests/projects.http)
+
+## دموی ورود و Bearer (فاز ۴)
+
+1. `POST /api/auth/register` و سپس `POST /api/auth/confirm-email` را اجرا کنید (یا از حساب تأییدشدهٔ
+   موجود استفاده کنید). تأیید ایمیل و بازنشانی رمز به فرستندهٔ SMTP نیاز دارند (بخش `Smtp`؛ جزئیات در تحویلی‌های فاز ۳).
+2. `POST /api/auth/login` با `{ "email": "...", "password": "..." }` پاسخ `200` و بدنهٔ
+   `{ "accessToken": "...", "tokenType": "Bearer", "expiresAtUtc": "..." }` می‌دهد. اعتبارنامهٔ نامعتبر
+   `401` با `application/problem+json` و کد `auth.denied` است.
+3. `GET /api/me` را با هدر `Authorization: Bearer <accessToken>` بخوانید؛ پاسخ `200` و
+   `{ "userId": "..." }` است. بدون توکن یا با توکن نامعتبر/منقضی/دست‌کاری‌شده `401` با
+   `application/problem+json` و کد `auth.unauthorized` می‌گیرید.
+4. `/api/projects` و بقیهٔ مسیرهای `/api/auth` همچنان عمومی‌اند. نمونهٔ کامل درخواست‌ها (شامل سناریوهای
+   منفی) در [docs/requests/auth.http](docs/requests/auth.http) است.
 
 ## دموی CRUD و قرارداد عمومی
 
@@ -112,7 +171,7 @@ dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile htt
 4. `PUT /api/projects/{id}` با `{"name":"Migration v2","description":null}` و هدر `If-Match` برابر ETag مرحلهٔ دوم، `204` می‌دهد. با نسخهٔ قبلی دوباره ویرایش کنید تا `412` بگیرید. نبود هدر `428` و مقدار غیرقابل‌خواندن `400` می‌دهد.
 5. پروژه را دوباره `GET` کنید و ETag تازه را در `If-Match` درخواست `DELETE /api/projects/{id}` بفرستید. نتیجه `204` و دریافت بعدی `404` است.
 
-خطاها با `application/problem+json`، کد پایدار `code` و شناسهٔ `traceId` گزارش می‌شوند. نمونه: `offset=-1` با `400` و `paging.offset.invalid` رد می‌شود.
+خطاهای دامنه/کاربردی و پاسخ‌های `401`/`403`/`429` با `application/problem+json`، کد پایدار `code` و شناسهٔ `traceId` گزارش می‌شوند. نمونه: `offset=-1` با `400` و `paging.offset.invalid` رد می‌شود. پاسخ‌های سطح چارچوب (مثلاً `404` مسیر ناموجود یا `405`) ممکن است بدنهٔ ProblemDetails نداشته باشند.
 
 ## آزمون‌ها
 
@@ -121,7 +180,7 @@ dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile htt
 ```powershell
 dotnet test tests/TaskFlow.Domain.Tests -c Release --no-build
 dotnet test tests/TaskFlow.Application.Tests -c Release --no-build
-dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualifiedName~TestDatabaseGuardTests|FullyQualifiedName~OpenApiDocumentTests'
+dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualifiedName~TestDatabaseGuardTests|FullyQualifiedName~OpenApiDocumentTests|FullyQualifiedName~JwtApiTests|FullyQualifiedName~JwtTokenServiceTests|FullyQualifiedName~JwtOptionsValidatorTests'
 ```
 
 **هشدار: تست‌های یکپارچه جدول Projects دیتابیس تست را پاک می‌کنند.** فقط روی نمونهٔ محلی و دورریختنی کار کنید. پیش از اجرای کل مجموعه، در SQL Server یا LocalDB همان نمونه با دستور `CREATE DATABASE TaskFlow_Tests;` یک دیتابیس خالی بسازید. هر دو کلید اتصال باید تنظیم شده باشند. حساب تست را به دیتابیس تست محدود کنید. محافظ، نام دقیق `TaskFlow_Tests` را پیش از migration و پاک‌سازی بررسی می‌کند و اتصال فایل با `AttachDbFilename` مجاز نیست.
@@ -135,6 +194,8 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۰۴ — صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
+- [تصمیم ۰۰۰۴ — راهبرد JWT و مسئولیت تولید توکن](docs/adr/0004-jwt-strategy-and-token-generation.md)، [تصمیم ۰۰۰۵ — کلیدهای امضا و مدیریت اسرار](docs/adr/0005-signing-keys-and-secret-management.md)، [تصمیم ۰۰۰۶ — عمر، Claimها، Issuer/Audience و Clock Skew](docs/adr/0006-lifetime-claims-issuer-audience.md)، [تصمیم ۰۰۰۷ — اعتبارسنجی Bearer و Pipeline احراز هویت](docs/adr/0007-bearer-validation-and-authentication-pipeline.md)
 - [تحویلی‌های فاز ۰۲ — CQRS و MediatR، نمودارها و مسیر درخواست](docs/phase02-deliverables.fa.md)
 - [تصمیم ۰۰۰۳ — انتقال Use Caseها به CQRS با MediatR](docs/adr/0003-cqrs-mediatr.md) و [تصمیم ۰۰۰۱](docs/adr/0001-phase01-project-crud.md) و [قرارداد خواندن پروژه](docs/adr/0002-project-read-contract.fa.md)
 - [نمودار وابستگی، ERD، مسیر درخواست و نتایج آزمون این بسته](docs/phase01-deliverables.fa.md)

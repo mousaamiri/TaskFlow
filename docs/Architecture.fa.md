@@ -2,6 +2,8 @@
 
 > **به‌روزرسانی فاز ۳:** یادداشت‌های اعتبارسنجی این سند مربوط به فاز ۰۲ است؛ از فاز ۳ اعتبارسنجی با FluentValidation (`AbstractValidator<T>`) و `ValidationBehavior` جدید انجام می‌شود. وضعیت فعلی در [تحویلی‌های فاز ۳](phase03-deliverables.fa.md) آمده است.
 
+> **به‌روزرسانی فاز ۴:** صدور و اعتبارسنجی JWT پیاده‌سازی شد: امضای نامتقارن **RS256** با `kid` و الگوریتم مجاز محدود، Issuer=`TaskFlow`، Audience=`TaskFlow.API`، عمر Access Token **۶۰۰ ثانیه (۱۰ دقیقه)**، Clock Skew **۳۰ ثانیه** (سمت اعتبارسنجی) و `iat`/`nbf`/`exp` از `TimeProvider`، `MapInboundClaims=false` و `NameClaimType=sub`/`RoleClaimType=role` (صدور فعلی claim نام/نقش ندارد). پاسخ `login` اکنون `200` با `{ accessToken, tokenType, expiresAtUtc }` است و `GET /api/me` با `[Authorize]` محافظت می‌شود. **AccessVersion به‌صراحت به تعویق افتاد** (بدون enforcement/claim/ستون/Migration)؛ توکن‌ها Stateless و تا پیش از `exp` غیرقابل‌ابطال‌اند. جزئیات در [تحویلی‌های فاز ۴](phase04-deliverables.fa.md) و تصمیم‌های ۰۰۰۴ تا ۰۰۰۷.
+
 ****پروژه TaskFlow – فاز اول****
 
 این پروژه با هدف پیاده‌سازی یک سیستم مدیریت وظایف طراحی شده است. ساختار و قابلیت‌های آن متناسب با نیازهای پروژه در نظر گرفته شده‌اند.
@@ -24,7 +26,7 @@ TaskFlow/
   Directory.Build.props
   Directory.Packages.props
   README.md
-  docs/                       Architecture.fa.md, adr/, diagrams/
+  docs/                       Architecture.fa.md, adr/, images/, requests/
   src/
     TaskFlow.Domain/          Projects/, Tasks/, Common/, Events/
     TaskFlow.Application/     Abstractions/, Behaviors/, Features/, Contracts/

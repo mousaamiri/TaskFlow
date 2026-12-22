@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using TaskFlow.API.Common;
+using TaskFlow.API.Contracts;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common;
 
@@ -10,7 +11,7 @@ namespace TaskFlow.API.Controllers;
 [ApiController]
 [Route("api/auth")]
 [EnableRateLimiting("auth")]
-[ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests, "application/problem+json")]
 public sealed class AuthController(ISender sender) : ControllerBase
 {
     [HttpPost("register")]
@@ -19,10 +20,17 @@ public sealed class AuthController(ISender sender) : ControllerBase
         Execute(request, true, cancellationToken);
 
     [HttpPost("login")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public Task<IActionResult> Login(Login request, CancellationToken cancellationToken) =>
-        Execute(request, false, cancellationToken);
+    [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    public async Task<IActionResult> Login(Login request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(request, cancellationToken);
+        if (result.IsSuccess)
+        {
+            return Ok(LoginResponse.From(result.Value));
+        }
+        return ApiProblem.FromError(result.Error!, HttpContext);
+    }
 
     [HttpPost("confirm-email")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -51,10 +59,6 @@ public sealed class AuthController(ISender sender) : ControllerBase
         {
             return accepted ? Accepted() : NoContent();
         }
-        if (result.Error!.Code == "auth.denied")
-        {
-            return Unauthorized(ApiProblem.Create(401, result.Error.Code, result.Error.Message, HttpContext));
-        }
-        return ApiProblem.FromError(result.Error, HttpContext);
+        return ApiProblem.FromError(result.Error!, HttpContext);
     }
 }

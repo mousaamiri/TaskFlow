@@ -1,7 +1,9 @@
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using TaskFlow.API.Tests.Infrastructure;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Behaviors;
 using TaskFlow.Application.Common;
@@ -11,6 +13,7 @@ using TaskFlow.Application.Projects.Commands.DeleteProject;
 using TaskFlow.Application.Projects.Commands.UpdateProject;
 using TaskFlow.Application.Projects.Queries.GetProjectById;
 using TaskFlow.Application.Projects.Queries.GetProjects;
+using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.API.Tests;
 
@@ -37,11 +40,17 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<GetProjectsQuery, Result<PagedResult<ProjectDto>>>>());
 
         Assert.NotNull(provider.GetService<IRequestHandler<Register, Result>>());
-        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result<AccessToken>>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ConfirmEmail, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ResendConfirmation, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ForgotPassword, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ResetPassword, Result>>());
+
+        Assert.NotNull(provider.GetService<ITokenService>());
+        Assert.NotNull(provider.GetService<IValidateOptions<JwtOptions>>());
+        var jwtOptions = provider.GetRequiredService<IOptions<JwtOptions>>();
+        Assert.Equal(JwtTestConfiguration.Issuer, jwtOptions.Value.Issuer);
+        Assert.Equal(JwtTestConfiguration.Audience, jwtOptions.Value.Audience);
     }
 
     [Fact]

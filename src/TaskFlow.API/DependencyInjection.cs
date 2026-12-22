@@ -33,8 +33,14 @@ public static class DependencyInjection
                 };
             });
 
+        services.AddAuthorization();
+
         services.AddOpenApi(options =>
-            options.AddOperationTransformer<ProjectConcurrencyOpenApiTransformer>());
+        {
+            options.AddDocumentTransformer<BearerSecurityOpenApiTransformer>();
+            options.AddOperationTransformer<BearerSecurityOpenApiTransformer>();
+            options.AddOperationTransformer<ProjectConcurrencyOpenApiTransformer>();
+        });
         services.AddSingleton(TimeProvider.System);
 
         return services;

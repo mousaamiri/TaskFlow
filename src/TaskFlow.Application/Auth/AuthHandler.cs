@@ -1,5 +1,6 @@
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
 
 namespace TaskFlow.Application.Auth;
 
@@ -9,7 +10,7 @@ namespace TaskFlow.Application.Auth;
 /// </summary>
 public sealed class AuthHandler(IAccountService accounts) :
     ICommandHandler<Register>,
-    ICommandHandler<Login>,
+    ICommandHandler<Login, AccessToken>,
     ICommandHandler<ConfirmEmail>,
     ICommandHandler<ResendConfirmation>,
     ICommandHandler<ForgotPassword>,
@@ -18,7 +19,7 @@ public sealed class AuthHandler(IAccountService accounts) :
     public Task<Result> Handle(Register request, CancellationToken cancellationToken) =>
         accounts.RegisterAsync(request, cancellationToken);
 
-    public Task<Result> Handle(Login request, CancellationToken cancellationToken) =>
+    public Task<Result<AccessToken>> Handle(Login request, CancellationToken cancellationToken) =>
         accounts.LoginAsync(request, cancellationToken);
 
     public Task<Result> Handle(ConfirmEmail request, CancellationToken cancellationToken) =>

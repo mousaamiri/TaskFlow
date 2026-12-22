@@ -1,11 +1,15 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
+using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.Infrastructure;
 
@@ -18,7 +22,50 @@ public static class DependencyInjection
 
         services.AddDbContext<TaskFlowDbContext>(options => options.UseSqlServer(connectionString));
         services.AddDataProtection();
-        services.AddAuthentication();
+        services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .ValidateOnStart();
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+            .AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<JwtOptions>>((bearer, jwtOptions) =>
+            {
+                var jwt = jwtOptions.Value;
+                bearer.MapInboundClaims = jwt.MapInboundClaims;
+                bearer.IncludeErrorDetails = jwt.IncludeErrorDetails;
+                bearer.SaveToken = false;
+                bearer.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (string.IsNullOrEmpty(context.Principal?.FindFirst("sub")?.Value))
+                        {
+                            context.Fail("Token is missing the required 'sub' claim.");
+                        }
+
+                        return Task.CompletedTask;
+                    },
+                };
+                bearer.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidateIssuer = true,
+                    ValidIssuer = jwt.Issuer,
+                    ValidateAudience = true,
+                    ValidAudience = jwt.Audience,
+                    ValidateLifetime = true,
+                    RequireExpirationTime = true,
+                    ValidateIssuerSigningKey = true,
+                    IssuerSigningKeys = jwt.SigningKeys.Select(JwtKeyMaterial.CreateValidationKey).ToList(),
+                    ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                    ClockSkew = TimeSpan.FromSeconds(jwt.ClockSkewSeconds),
+                    RequireSignedTokens = true,
+                    NameClaimType = jwt.NameClaimType,
+                    RoleClaimType = jwt.RoleClaimType,
+                    SaveSigninToken = false,
+                    TryAllIssuerSigningKeys = false,
+                };
+            });
         services.AddHttpContextAccessor();
         services.AddIdentityCore<ApplicationUser>(options =>
         {
@@ -35,6 +82,7 @@ public static class DependencyInjection
             .AddTokenProvider<ResetProvider>("TaskFlowReset");
         services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromHours(24));
         services.AddScoped<IAccountService, AccountService>();
+        services.AddScoped<ITokenService, JwtTokenService>();
         services.AddScoped<IAccountMail, AccountMail>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();
