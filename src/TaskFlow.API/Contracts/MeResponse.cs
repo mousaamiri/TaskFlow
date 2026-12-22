@@ -1,5 +1,3 @@
-using TaskFlow.Application.Contracts;
-
 namespace TaskFlow.API.Contracts;
 
 public sealed record MeResponse(
@@ -7,15 +5,7 @@ public sealed record MeResponse(
     string? UserName,
     bool IsAuthenticated,
     IReadOnlyList<string> Roles,
-    IReadOnlyList<MeClaimResponse> Claims)
-{
-    internal static MeResponse From(CurrentUserDto currentUser) => new(
-        currentUser.UserId,
-        currentUser.UserName,
-        currentUser.IsAuthenticated,
-        currentUser.Roles,
-        currentUser.Claims.Select(claim => new MeClaimResponse(claim.Type, claim.Value)).ToArray());
-}
+    IReadOnlyList<MeClaimResponse> Claims);
 
 public sealed record MeClaimResponse(string Type, string Value);
 

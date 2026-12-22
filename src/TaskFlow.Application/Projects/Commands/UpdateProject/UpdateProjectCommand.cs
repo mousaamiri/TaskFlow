@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Common;
 using TaskFlow.Application.Rbac;
 
 namespace TaskFlow.Application.Projects.Commands.UpdateProject;
@@ -12,4 +13,7 @@ public sealed record UpdateProjectCommand(
     Guid Id,
     string? Name,
     string? Description,
-    byte[]? ExpectedRowVersion) : ICommand;
+    byte[]? ExpectedRowVersion) : ICommand, IConcurrencyErrorSource
+{
+    public Error ConcurrencyError => ConcurrencyErrors.Project;
+}

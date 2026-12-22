@@ -1,3 +1,4 @@
+using MapsterMapper;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +18,7 @@ namespace TaskFlow.API.Controllers;
 [Authorize]
 [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
 [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden, "application/problem+json")]
-public sealed class AdminController(ISender sender) : ControllerBase
+public sealed class AdminController(ISender sender, IMapper mapper) : ControllerBase
 {
     [HttpGet("roles")]
     [ProducesResponseType(typeof(IReadOnlyList<RoleResponse>), StatusCodes.Status200OK)]
@@ -25,7 +26,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetRolesQuery(), cancellationToken);
         return result.IsSuccess
-            ? Ok(result.Value.Select(RoleResponse.From).ToArray())
+            ? Ok(mapper.Map<IReadOnlyList<RoleResponse>>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -35,7 +36,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetPermissionsQuery(), cancellationToken);
         return result.IsSuccess
-            ? Ok(result.Value.Select(PermissionResponse.From).ToArray())
+            ? Ok(mapper.Map<IReadOnlyList<PermissionResponse>>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -46,7 +47,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetRolePermissionsQuery(roleId), cancellationToken);
         return result.IsSuccess
-            ? Ok(RolePermissionsResponse.From(result.Value))
+            ? Ok(mapper.Map<RolePermissionsResponse>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -78,7 +79,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetUserRolesQuery(userId), cancellationToken);
         return result.IsSuccess
-            ? Ok(UserRolesResponse.From(result.Value))
+            ? Ok(mapper.Map<UserRolesResponse>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -89,7 +90,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetUserPermissionsQuery(userId), cancellationToken);
         return result.IsSuccess
-            ? Ok(UserPermissionsResponse.From(result.Value))
+            ? Ok(mapper.Map<UserPermissionsResponse>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -123,12 +124,13 @@ public sealed class AdminController(ISender sender) : ControllerBase
         [FromBody] CreateGrantRequest request,
         CancellationToken cancellationToken)
     {
+        var command = mapper.Map<CreateGrantCommand>(request) with { UserId = userId };
         var result = await sender.Send(
-            new CreateGrantCommand(userId, request.PermissionCode, request.Reason, request.ExpiresAtUtc),
+            command,
             cancellationToken);
 
         return result.IsSuccess
-            ? Created($"/api/admin/users/{userId}/grants", GrantResponse.From(result.Value))
+            ? Created($"/api/admin/users/{userId}/grants", mapper.Map<GrantResponse>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
@@ -139,7 +141,7 @@ public sealed class AdminController(ISender sender) : ControllerBase
     {
         var result = await sender.Send(new GetUserGrantsQuery(userId), cancellationToken);
         return result.IsSuccess
-            ? Ok(UserGrantsResponse.From(result.Value))
+            ? Ok(mapper.Map<UserGrantsResponse>(result.Value))
             : ApiProblem.FromError(result.Error!, HttpContext);
     }
 

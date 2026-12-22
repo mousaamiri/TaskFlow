@@ -26,35 +26,69 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse>(IUnitOfWork unitOfWo
             || (contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(ICommand<>)));
 
     /// <summary>
-    /// The single concurrency failure shared by every write use case, so no Command has to declare one.
-    /// A new aggregate that needs its own code should introduce its own mapping instead of reusing this one.
+    /// Fallback concurrency failure for write use cases that do not declare their own code.
     /// </summary>
-    private static readonly Error ConcurrencyConflict =
-        Error.PreconditionFailed("project.version_mismatch", "The project was modified by another request.");
+    private static readonly Error DefaultConcurrencyConflict = ConcurrencyErrors.Project;
 
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,
         CancellationToken cancellationToken)
     {
-        var response = await next(cancellationToken);
-
-        if (!IsWriteRequest || !response.IsSuccess)
+        if (!IsWriteRequest)
         {
+            return await next(cancellationToken);
+        }
+
+        TResponse response;
+        try
+        {
+            response = await next(cancellationToken);
+        }
+        catch
+        {
+            await RollbackIfActiveAsync();
+            throw;
+        }
+
+        if (!response.IsSuccess)
+        {
+            await RollbackIfActiveAsync();
             return response;
         }
 
         try
         {
             await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (unitOfWork.HasActiveTransaction)
+            {
+                await unitOfWork.CommitTransactionAsync(cancellationToken);
+            }
         }
         catch (ConcurrencyConflictException)
         {
             // The stored row changed after the handler read it, so the whole write is rejected and the
             // tracked changes are never committed.
-            return Result.CreateFailure<TResponse>([ConcurrencyConflict]);
+            await RollbackIfActiveAsync();
+            return Result.CreateFailure<TResponse>([ConcurrencyErrorFor(request)]);
+        }
+        catch
+        {
+            await RollbackIfActiveAsync();
+            throw;
         }
 
         return response;
+    }
+
+    private static Error ConcurrencyErrorFor(TRequest request) =>
+        request is IConcurrencyErrorSource source ? source.ConcurrencyError : DefaultConcurrencyConflict;
+
+    private async Task RollbackIfActiveAsync()
+    {
+        if (unitOfWork.HasActiveTransaction)
+        {
+            await unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+        }
     }
 }

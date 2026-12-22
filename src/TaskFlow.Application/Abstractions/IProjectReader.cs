@@ -8,8 +8,14 @@ public interface IProjectReader
     Task<ProjectDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Returns one page of projects in a stable order: CreatedAtUtc descending, then Id.
+    /// Returns one page of projects the actor is an active member of, in a stable order:
+    /// CreatedAtUtc descending, then Id. The membership filter runs in SQL before counting and paging.
     /// <paramref name="offset"/> is the validated number of rows to skip; it must not exceed <see cref="int.MaxValue"/>.
     /// </summary>
-    Task<PagedResult<ProjectDto>> ListAsync(int offset, int pageSize, CancellationToken cancellationToken);
+    Task<PagedResult<ProjectDto>> ListAsync(
+        Guid actorId,
+        int offset,
+        int pageSize,
+        string? search,
+        CancellationToken cancellationToken);
 }

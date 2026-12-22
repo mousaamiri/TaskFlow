@@ -20,5 +20,10 @@ public sealed class GetProjectsQueryValidator
             .Must(pageSize => pageSize is null or (>= 1 and <= GetProjectsQuery.MaxPageSize))
             .WithMessage($"Page size must be between 1 and {GetProjectsQuery.MaxPageSize}.")
             .WithErrorCode("paging.page_size.invalid");
+
+        RuleFor(query => query.Search)
+            .Must(search => search is null || search.Trim().Length <= GetProjectsQuery.MaxSearchLength)
+            .WithMessage($"Search must not exceed {GetProjectsQuery.MaxSearchLength} characters.")
+            .WithErrorCode("search.too_long");
     }
 }

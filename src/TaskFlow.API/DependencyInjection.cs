@@ -1,8 +1,14 @@
+using Mapster;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskFlow.API.Authentication;
+using TaskFlow.API.Authorization;
 using TaskFlow.API.Common;
+using TaskFlow.API.Mapping;
 using TaskFlow.API.OpenApi;
+using TaskFlow.Application;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Authorization;
 
 namespace TaskFlow.API;
 
@@ -35,7 +41,16 @@ public static class DependencyInjection
                 };
             });
 
-        services.AddAuthorization();
+        services.AddAuthorization(options =>
+        {
+            options.DefaultPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+        });
+        services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+        services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, ResourceAuthorizationHandler>();
+        services.AddScoped<IResourceAccess, ResourceAccessAdapter>();
         services.AddScoped<ICurrentUser, CurrentUser>();
 
         services.AddOpenApi(options =>
@@ -45,6 +60,14 @@ public static class DependencyInjection
             options.AddOperationTransformer<ProjectConcurrencyOpenApiTransformer>();
         });
         services.AddSingleton(TimeProvider.System);
+
+        services.AddMapster();
+        services.AddSingleton(_ =>
+        {
+            var config = new TypeAdapterConfig();
+            config.Scan(typeof(ApiMappingConfig).Assembly, ApplicationAssemblyReference.Assembly);
+            return config;
+        });
 
         return services;
     }

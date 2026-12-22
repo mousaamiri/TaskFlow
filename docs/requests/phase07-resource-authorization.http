@@ -1,0 +1,258 @@
+@baseUrl = http://localhost:5025
+
+# Fill these with your own demo values. Never commit real tokens, passwords or secrets.
+@managerEmail = manager@example.com
+@managerPassword = <manager-password>
+@employeeEmail = employee@example.com
+@employeePassword = <employee-password>
+@outsiderEmail = outsider@example.com
+@outsiderPassword = <outsider-password>
+
+@managerToken = <paste-manager-access-token>
+@employeeToken = <paste-employee-access-token>
+@outsiderToken = <paste-outsider-access-token>
+
+@employeeUserId = <employee-user-guid>
+@projectP = <project-P-guid>
+@projectQ = <project-Q-guid>
+@taskA = <task-A-guid-assigned-to-employee>
+@taskB = <task-B-guid-not-assigned-to-employee>
+@taskQ = <task-Q-guid-in-project-Q>
+
+@etagTaskA = <paste-etag-from-get-task-A>
+@etagTaskAManager = <paste-fresh-etag-from-manager-get-task-A>
+@etagTaskB = <paste-etag-from-get-task-B>
+@etagMemberEmployee = <paste-etag-from-get-members>
+
+# Phase 07 — Resource-based authorization demo (sanitized; no real tokens, passwords or secrets).
+# Prerequisites:
+# 1. The API runs in Development with a valid JWT signing key and a migrated database
+#    (migration AddProjectMembersAndTasks applied).
+# 2. Three confirmed accounts exist: manager, employee, outsider.
+# 3. SuperAdmin was bootstrapped once via CLI, then:
+#      - manager holds the global ProjectManager role (Projects.*, Members.Manage, Tasks.*),
+#      - employee holds the global Employee role (Projects.Read, Tasks.Read, Tasks.Update),
+#      - outsider holds no project membership (and may hold Employee role).
+# 4. In Swagger UI paste the raw access token (no "Bearer " prefix); in this file use
+#    "Authorization: Bearer {{token}}".
+#
+# Read-only SQL inspection (never select PasswordHash, SecurityStamp, ConcurrencyStamp, tokens or keys):
+#   SELECT pm.ProjectId, u.Email, pm.Responsibility, pm.IsActive
+#   FROM ProjectMembers pm JOIN AspNetUsers u ON u.Id = pm.UserId
+#   ORDER BY pm.ProjectId, u.Email;
+#   SELECT t.Id, t.ProjectId, t.Title, t.Status, t.AssigneeId, t.CreatedBy
+#   FROM TaskItems t ORDER BY t.CreatedAtUtc DESC;
+
+### Login as manager (200, body { accessToken, tokenType, expiresAtUtc })
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{managerEmail}}",
+  "password": "{{managerPassword}}"
+}
+
+### Create project P (201 + Location; creator becomes an active local ProjectManager)
+POST {{baseUrl}}/api/projects
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "name": "Project P",
+  "description": "Phase 07 demo project P"
+}
+
+### Create project Q (201 + Location)
+POST {{baseUrl}}/api/projects
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "name": "Project Q",
+  "description": "Phase 07 demo project Q"
+}
+
+### Add employee to P only as a local Employee (201 + Location)
+POST {{baseUrl}}/api/projects/{{projectP}}/members
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "userId": "{{employeeUserId}}",
+  "responsibility": "Employee"
+}
+
+### List members of P (200; each item has an opaque "etag" field; raw rowVersion is never exposed)
+GET {{baseUrl}}/api/projects/{{projectP}}/members?pageSize=100
+Authorization: Bearer {{managerToken}}
+
+### Create TaskA in P assigned to the employee (201 + Location)
+POST {{baseUrl}}/api/projects/{{projectP}}/tasks
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "title": "Task A",
+  "description": "Assigned to the employee",
+  "assigneeId": "{{employeeUserId}}",
+  "dueAtUtc": null
+}
+
+### Create TaskB in P assigned to nobody (201 + Location)
+POST {{baseUrl}}/api/projects/{{projectP}}/tasks
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "title": "Task B",
+  "description": "Not assigned to the employee",
+  "assigneeId": null,
+  "dueAtUtc": null
+}
+
+### Create TaskQ in Q (201 + Location)
+POST {{baseUrl}}/api/projects/{{projectQ}}/tasks
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "title": "Task Q",
+  "description": "Lives in project Q",
+  "assigneeId": null,
+  "dueAtUtc": null
+}
+
+### Login as employee (200; copy accessToken into @employeeToken)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{employeeEmail}}",
+  "password": "{{employeePassword}}"
+}
+
+### Employee reads their own TaskA (200 + ETag header; copy ETag into @etagTaskA)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}
+Authorization: Bearer {{employeeToken}}
+
+### Employee moves their own TaskA Todo -> InProgress (204; requires valid If-Match)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Authorization: Bearer {{employeeToken}}
+If-Match: {{etagTaskA}}
+Content-Type: application/json
+
+{
+  "status": "InProgress"
+}
+
+### Employee tries to change TaskB they are not assigned to (403; data and version unchanged)
+# First obtain a valid ETag for TaskB as the manager, then retry as the employee.
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}
+Authorization: Bearer {{managerToken}}
+
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}/status
+Authorization: Bearer {{employeeToken}}
+If-Match: {{etagTaskB}}
+Content-Type: application/json
+
+{
+  "status": "InProgress"
+}
+
+### Employee requests TaskQ under the wrong parent P (404; task id belongs to Q)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskQ}}
+Authorization: Bearer {{employeeToken}}
+
+### Employee lists tasks of P (200; only TaskA appears, totalCount excludes out-of-scope tasks)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks?offset=0&pageSize=20&search=Task
+Authorization: Bearer {{employeeToken}}
+
+### Employee lists their own tasks across active memberships (200)
+GET {{baseUrl}}/api/me/tasks?offset=0&pageSize=20
+Authorization: Bearer {{employeeToken}}
+
+### Employee lists projects (200; only P, never Q)
+GET {{baseUrl}}/api/projects?offset=0&pageSize=20
+Authorization: Bearer {{employeeToken}}
+
+### Login as outsider (200; copy accessToken into @outsiderToken)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{outsiderEmail}}",
+  "password": "{{outsiderPassword}}"
+}
+
+### Outsider reads project P (404; non-member is outside the view)
+GET {{baseUrl}}/api/projects/{{projectP}}
+Authorization: Bearer {{outsiderToken}}
+
+### Missing If-Match on a task mutation (428)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "status": "Done"
+}
+
+### Stale If-Match on a task mutation (412)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Authorization: Bearer {{managerToken}}
+If-Match: {{etagTaskA}}
+Content-Type: application/json
+
+{
+  "status": "Done"
+}
+
+### Manager reads TaskA (200 + ETag; copy into @etagTaskAManager)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}
+Authorization: Bearer {{managerToken}}
+
+### Manager completes TaskA before deactivating its assignee (204)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Authorization: Bearer {{managerToken}}
+If-Match: {{etagTaskAManager}}
+Content-Type: application/json
+
+{
+  "status": "Done"
+}
+
+### Manager deactivates the employee (204; requires the member's current etag in If-Match)
+DELETE {{baseUrl}}/api/projects/{{projectP}}/members/{{employeeUserId}}
+Authorization: Bearer {{managerToken}}
+If-Match: {{etagMemberEmployee}}
+
+### Same employee JWT still authenticates at /api/me (200)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{employeeToken}}
+
+### Same employee JWT can no longer reach project P (404)
+GET {{baseUrl}}/api/projects/{{projectP}}
+Authorization: Bearer {{employeeToken}}
+
+### Manager reads members to obtain the employee's fresh etag (200)
+GET {{baseUrl}}/api/projects/{{projectP}}/members?pageSize=100
+Authorization: Bearer {{managerToken}}
+
+### Manager reactivates the employee (201; requires the member's current etag in If-Match)
+POST {{baseUrl}}/api/projects/{{projectP}}/members
+Authorization: Bearer {{managerToken}}
+If-Match: <paste-fresh-member-etag>
+Content-Type: application/json
+
+{
+  "userId": "{{employeeUserId}}",
+  "responsibility": "Employee"
+}
+
+### Delete project P that still has tasks (409 project.has_tasks)
+GET {{baseUrl}}/api/projects/{{projectP}}
+Authorization: Bearer {{managerToken}}
+
+DELETE {{baseUrl}}/api/projects/{{projectP}}
+Authorization: Bearer {{managerToken}}
+If-Match: <paste-project-P-etag>
