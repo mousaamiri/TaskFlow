@@ -155,6 +155,15 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 
 **نمونه:** کارمند الف عضو پروژه است و `Tasks.Update` دارد. اگر کار به ب تعلق دارد، خروجی 403 و داده بدون تغییر است. اگر کار به الف تعلق دارد، فقط گذار مجاز وضعیت پذیرفته می‌شود. userId ارسالی درخواست، هویت اقدام‌کننده نیست؛ شناسه از `sub` معتبر استخراج می‌شود.
 
+### وضعیت پیاده‌سازی فاز ۶ (RBAC)
+
+- شش نقش مدیریتی (`SuperAdmin`، `Admin`، `ProjectManager`، `TeamLeader`، `Employee`، `Viewer`) و ۱۵ Permission پایدار در `RbacCatalog` تعریف شده‌اند و Migration `AddRbac` کاتالوگ و نگاشت‌های پیش‌فرض را seed می‌کند.
+- سقف هر نقش تغییرناپذیر است؛ نگاشت `RolePermission` فقط می‌تواند درون سقف باریک شود و هرگز آن را گسترش نمی‌دهد. `Admin` و `SuperAdmin` به‌طور خودکار Permission تجاری نمی‌گیرند و `SuperAdmin` wildcard نیست.
+- Grant موقت `UserPermission` فقط برای Permissionهای غیرمدیریتی، با دلیل، انقضای UTC در آینده و عمر محدود (`Rbac:MaxGrantLifetimeDays`) است؛ تاریخچه با ابطال/بستن حفظ می‌شود و حذف فیزیکی ندارد. در هر لحظه حداکثر یک Grant باز برای هر `(UserId, PermissionId)` وجود دارد.
+- تصمیم دسترسی در مرز Application با `[RequiresPermission]` و `AuthorizationBehavior` از وضعیت زندهٔ پایگاه‌داده گرفته می‌شود؛ Claimهای JWT مبنای مجوز نیستند. `/api/projects` و `/api/admin/**` محافظت‌شده‌اند و `/api/me/permissions` قابلیت سراسری فعلی را برمی‌گرداند.
+- محدودیت آگاهانهٔ فاز ۶: policy پویا/`IAuthorizationPolicyProvider`، مجوز رکورد (`IResourceAccess`)، عضویت/مالکیت، Step-up واقعی (TOTP)، `access_version` و audit کامل به فازهای ۰۷ تا ۱۰ موکول شده‌اند. در فاز ۶ تصمیم فقط «قابلیت سراسری» است و `IPrivilegedAssurance` تولیدی همیشه رد می‌کند.
+- جزئیات در [تحویلی‌های فاز ۶](phase06-deliverables.fa.md) و [تصمیم ۰۰۰۹](adr/0009-rbac-roles-permissions-grants.md).
+
 ## ۸. حساب، توکن و نشست
 
 1. **Identity:** UserManager، RoleManager و SignInManager مسئول حساب و اعتبارسنجی‌اند. هش اختصاصی ممنوع. رمز قوی، lockout محدود، تأیید ایمیل، token provider استاندارد و بازنشانی با لینک محدود به زمان. پاسخ بازیابی برای ایمیل موجود و ناموجود یکسان باشد. Data Protection keys به‌صورت محافظت‌شده و پایدار میان replicaها مشترک باشند.
