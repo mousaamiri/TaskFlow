@@ -70,6 +70,13 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.PreconditionFailed, staleResponse.StatusCode);
         Assert.Equal("application/problem+json", staleResponse.Content.Headers.ContentType?.MediaType);
 
+        // A no-op update with a stale version is still rejected
+        var noOpStaleResponse = await client.SendAsync(ProjectApiClient.PutJson(
+            $"/api/projects/{id}",
+            new { name = "Migration", description = "Pilot" },
+            ifMatch: "\"AAAA\""));
+        Assert.Equal(HttpStatusCode.PreconditionFailed, noOpStaleResponse.StatusCode);
+
         // Update with the current ETag succeeds
         var updateResponse = await client.SendAsync(ProjectApiClient.PutJson(
             $"/api/projects/{id}",

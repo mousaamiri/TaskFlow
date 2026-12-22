@@ -13,9 +13,26 @@ internal sealed class ProjectReader(TaskFlowDbContext context) : IProjectReader
             .Select(p => new ProjectDto(p.Id, p.Name.Value, p.Description, p.CreatedAtUtc, p.RowVersion))
             .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<PagedResult<ProjectDto>> ListAsync(int offset, int pageSize, CancellationToken cancellationToken)
+    public async Task<PagedResult<ProjectDto>> ListAsync(
+        Guid actorId,
+        int offset,
+        int pageSize,
+        string? search,
+        CancellationToken cancellationToken)
     {
-        var query = context.Projects.AsNoTracking();
+        var query = context.Projects.AsNoTracking()
+            .Where(project => context.ProjectMembers.Any(member =>
+                member.ProjectId == project.Id
+                && member.UserId == actorId
+                && member.IsActive));
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(project =>
+                project.Name.Value.Contains(term)
+                || (project.Description != null && project.Description.Contains(term)));
+        }
 
         var total = await query.CountAsync(cancellationToken);
         var items = await query

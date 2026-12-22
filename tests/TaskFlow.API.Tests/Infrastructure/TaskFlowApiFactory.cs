@@ -52,6 +52,8 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
 
             await db.Database.MigrateAsync();
             TestDatabaseGuard.ValidateDatabase(connection.Database);
+            await db.TaskItems.ExecuteDeleteAsync();
+            await db.ProjectMembers.ExecuteDeleteAsync();
             await db.Projects.ExecuteDeleteAsync();
             await ResetRbacDefaultsAsync(db);
         }

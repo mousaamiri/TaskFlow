@@ -54,6 +54,13 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
         Assert.DoesNotContain("rowVersion", document.RootElement.GetProperty("components").GetProperty("schemas").GetRawText());
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("get"), "If-Match"));
         Assert.Empty(FindHeaderParameters(projectList.GetProperty("post"), "If-Match"));
+
+        var membersPost = paths.GetProperty("/api/projects/{projectId}/members").GetProperty("post");
+        var memberIfMatch = Assert.Single(FindHeaderParameters(membersPost, "If-Match"));
+        Assert.False(
+            memberIfMatch.TryGetProperty("required", out var required)
+            && required.GetBoolean());
+        Assert.Equal("string", memberIfMatch.GetProperty("schema").GetProperty("type").GetString());
     }
 
     [Fact]

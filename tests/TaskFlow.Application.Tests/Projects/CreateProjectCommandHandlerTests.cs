@@ -9,16 +9,22 @@ namespace TaskFlow.Application.Tests.Projects;
 public class CreateProjectCommandHandlerTests
 {
     private static readonly DateTimeOffset Now = new(2025, 5, 6, 7, 8, 9, TimeSpan.Zero);
+    private static readonly Guid ActorId = Guid.NewGuid();
 
     private readonly Mock<IProjectRepository> _repository = new(MockBehavior.Strict);
+    private readonly Mock<IProjectMemberRepository> _members = new(MockBehavior.Strict);
+    private readonly Mock<ICurrentUser> _currentUser = new(MockBehavior.Strict);
     private readonly Mock<TimeProvider> _timeProvider = new(MockBehavior.Strict);
 
     public CreateProjectCommandHandlerTests()
     {
         _timeProvider.Setup(provider => provider.GetUtcNow()).Returns(Now);
+        _currentUser.SetupGet(user => user.IsAuthenticated).Returns(true);
+        _currentUser.SetupGet(user => user.UserId).Returns(ActorId);
     }
 
-    private CreateProjectCommandHandler CreateSut() => new(_repository.Object, _timeProvider.Object);
+    private CreateProjectCommandHandler CreateSut() =>
+        new(_repository.Object, _members.Object, _currentUser.Object, _timeProvider.Object);
 
     [Fact]
     public async Task Handle_adds_a_project_with_the_server_supplied_id_and_time()
@@ -27,6 +33,10 @@ public class CreateProjectCommandHandlerTests
         _repository
             .Setup(repository => repository.Add(It.IsAny<Project>()))
             .Callback<Project>(project => added = project);
+        ProjectMember? addedMember = null;
+        _members
+            .Setup(members => members.Add(It.IsAny<ProjectMember>()))
+            .Callback<ProjectMember>(member => addedMember = member);
 
         var result = await CreateSut().Handle(
             new CreateProjectCommand(" Migration ", "Pilot"),
@@ -40,6 +50,14 @@ public class CreateProjectCommandHandlerTests
         Assert.Equal("Pilot", project.Description);
         Assert.Equal(Now, project.CreatedAtUtc);
         _repository.Verify(repository => repository.Add(It.IsAny<Project>()), Times.Once);
+
+        var member = Assert.IsType<ProjectMember>(addedMember);
+        Assert.Equal(project.Id, member.ProjectId);
+        Assert.Equal(ActorId, member.UserId);
+        Assert.Equal(ProjectResponsibility.ProjectManager, member.Responsibility);
+        Assert.True(member.IsActive);
+        Assert.Equal(Now, member.JoinedAtUtc);
+        _members.Verify(members => members.Add(It.IsAny<ProjectMember>()), Times.Once);
     }
 
     [Theory]
@@ -54,6 +72,7 @@ public class CreateProjectCommandHandlerTests
         Assert.Equal(ErrorType.Validation, result.Error!.Type);
         Assert.Equal("project.name.empty", result.Error.Code);
         _repository.Verify(repository => repository.Add(It.IsAny<Project>()), Times.Never);
+        _members.Verify(members => members.Add(It.IsAny<ProjectMember>()), Times.Never);
     }
 
     [Fact]
@@ -76,5 +95,25 @@ public class CreateProjectCommandHandlerTests
 
         Assert.Equal("project.description.too_long", result.Error!.Code);
         _repository.Verify(repository => repository.Add(It.IsAny<Project>()), Times.Never);
+        _members.Verify(members => members.Add(It.IsAny<ProjectMember>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_without_an_authenticated_actor_is_unauthorized_and_adds_nothing()
+    {
+        var anonymous = new Mock<ICurrentUser>(MockBehavior.Strict);
+        anonymous.SetupGet(user => user.IsAuthenticated).Returns(false);
+        anonymous.SetupGet(user => user.UserId).Returns((Guid?)null);
+        var sut = new CreateProjectCommandHandler(
+            _repository.Object,
+            _members.Object,
+            anonymous.Object,
+            _timeProvider.Object);
+
+        var result = await sut.Handle(new CreateProjectCommand("A", null), CancellationToken.None);
+
+        Assert.Equal(ErrorType.Unauthorized, result.Error!.Type);
+        _repository.Verify(repository => repository.Add(It.IsAny<Project>()), Times.Never);
+        _members.Verify(members => members.Add(It.IsAny<ProjectMember>()), Times.Never);
     }
 }

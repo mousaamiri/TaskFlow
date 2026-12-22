@@ -1,3 +1,4 @@
+using MapsterMapper;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -12,7 +13,7 @@ namespace TaskFlow.API.Controllers;
 [Route("api/auth")]
 [EnableRateLimiting("auth")]
 [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests, "application/problem+json")]
-public sealed class AuthController(ISender sender) : ControllerBase
+public sealed class AuthController(ISender sender, IMapper mapper) : ControllerBase
 {
     [HttpPost("register")]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
@@ -27,7 +28,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
         var result = await sender.Send(request, cancellationToken);
         if (result.IsSuccess)
         {
-            return Ok(LoginResponse.From(result.Value));
+            return Ok(mapper.Map<LoginResponse>(result.Value));
         }
         return ApiProblem.FromError(result.Error!, HttpContext);
     }

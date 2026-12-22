@@ -1,7 +1,7 @@
+using MapsterMapper;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Net.Http.Headers;
 using TaskFlow.API.Common;
 using TaskFlow.API.Contracts;
 using TaskFlow.Application.Common;
@@ -11,23 +11,27 @@ using TaskFlow.Application.Projects.Commands.DeleteProject;
 using TaskFlow.Application.Projects.Commands.UpdateProject;
 using TaskFlow.Application.Projects.Queries.GetProjectById;
 using TaskFlow.Application.Projects.Queries.GetProjects;
+using TaskFlow.Application.Rbac;
 
 namespace TaskFlow.API.Controllers;
 
 [ApiController]
 [Route("api/projects")]
 [Authorize]
-public sealed class ProjectsController(ISender sender) : ControllerBase
+public sealed class ProjectsController(ISender sender, IMapper mapper) : ControllerBase
 {
     [HttpPost]
+    [Authorize(Policy = PermissionPolicyNames.ProjectsCreate)]
     [ProducesResponseType(typeof(CreatedProjectResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden, "application/problem+json")]
     public async Task<IActionResult> Create(
         [FromBody] CreateProjectRequest request,
         CancellationToken cancellationToken)
     {
         var result = await sender.Send(
-            new CreateProjectCommand(request.Name, request.Description),
+            mapper.Map<CreateProjectCommand>(request),
             cancellationToken);
 
         return result.IsSuccess
@@ -36,25 +40,29 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
     }
 
     [HttpGet]
+    [Authorize(Policy = PermissionPolicyNames.ProjectsRead)]
     [ProducesResponseType(typeof(PagedResult<ProjectResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden, "application/problem+json")]
     public async Task<IActionResult> List(
         [FromQuery] int? offset,
         [FromQuery] int? pageSize,
+        [FromQuery] string? search,
         CancellationToken cancellationToken)
     {
-        var result = await sender.Send(new GetProjectsQuery(offset, pageSize), cancellationToken);
+        var result = await sender.Send(new GetProjectsQuery(offset, pageSize, search), cancellationToken);
         if (!result.IsSuccess)
         {
             return ApiProblem.FromError(result.Error!, HttpContext);
         }
 
         var list = result.Value;
-        return Ok(new PagedResult<ProjectResponse>(
-            list.Items.Select(ProjectResponse.From).ToArray(), list.Offset, list.PageSize, list.TotalCount));
+        return Ok(mapper.Map<PagedResult<ProjectResponse>>(list));
     }
 
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = PermissionPolicyNames.ProjectsRead)]
     [ProducesResponseType(typeof(ProjectResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
@@ -67,12 +75,13 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
         }
 
         var project = result.Value;
-        Response.Headers.ETag = FormatETag(project.RowVersion);
+        Response.Headers.ETag = ETagHelper.Format(project.RowVersion);
 
-        return Ok(ProjectResponse.From(project));
+        return Ok(mapper.Map<ProjectResponse>(project));
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = PermissionPolicyNames.ProjectsUpdate)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
@@ -83,21 +92,28 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
         [FromBody] UpdateProjectRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryReadIfMatch(out var expectedVersion))
+        if (!ETagHelper.TryReadIfMatch(Request, out var expectedVersion))
         {
             return ApiProblem.FromError(
                 Error.Validation("request.if_match.invalid", "If-Match must be a valid ETag."),
                 HttpContext);
         }
 
+        var command = mapper.Map<UpdateProjectCommand>(request) with
+        {
+            Id = id,
+            ExpectedRowVersion = expectedVersion,
+        };
+
         var result = await sender.Send(
-            new UpdateProjectCommand(id, request.Name, request.Description, expectedVersion),
+            command,
             cancellationToken);
 
         return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = PermissionPolicyNames.ProjectsDelete)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
@@ -106,7 +122,7 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status428PreconditionRequired)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
-        if (!TryReadIfMatch(out var expectedVersion))
+        if (!ETagHelper.TryReadIfMatch(Request, out var expectedVersion))
         {
             return ApiProblem.FromError(
                 Error.Validation("request.if_match.invalid", "If-Match must be a valid ETag."),
@@ -118,37 +134,4 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
         return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
-    /// <summary>Returns false only when the header is present but malformed; absent means null.</summary>
-    private bool TryReadIfMatch(out byte[]? version)
-    {
-        version = null;
-
-        if (!Request.Headers.TryGetValue(HeaderNames.IfMatch, out var rawValues))
-        {
-            return true;
-        }
-
-        var raw = rawValues.ToString().Trim();
-        if (raw.Length == 0)
-        {
-            return true;
-        }
-
-        if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
-        {
-            raw = raw[1..^1];
-        }
-
-        try
-        {
-            version = Convert.FromBase64String(raw);
-            return version.Length > 0;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
-
-    private static string FormatETag(byte[] rowVersion) => $"\"{Convert.ToBase64String(rowVersion)}\"";
 }
