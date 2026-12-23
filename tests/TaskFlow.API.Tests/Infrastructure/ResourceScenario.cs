@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Rbac;
 using TaskFlow.Domain.Tasks;
@@ -21,6 +22,7 @@ internal sealed class ResourceScenario : IAsyncDisposable
 {
     private readonly TaskFlowApiFactory _factory;
     private readonly List<HttpClient> _clients = [];
+    private readonly Dictionary<Guid, HttpClient> _clientsByUser = [];
 
     private ResourceScenario(TaskFlowApiFactory factory) => _factory = factory;
 
@@ -60,15 +62,28 @@ internal sealed class ResourceScenario : IAsyncDisposable
         return scenario;
     }
 
-    private Task<HttpClient> ClientForAsync(ApplicationUser user)
+    private async Task<HttpClient> ClientForAsync(ApplicationUser user)
     {
         // Mint a real signed JWT instead of calling /api/auth/login so the auth rate limiter is not
-        // exhausted by the many scenario users; the token still goes through real JWT validation.
-        var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id));
+        // exhausted by the many scenario users; the token still goes through real JWT and freshness
+        // validation and is bound to the user's current persisted access version.
+        var client = await TestUsers.CreateMintedClientAsync(_factory, user);
         _clients.Add(client);
-        return Task.FromResult(client);
+        _clientsByUser[user.Id] = client;
+        return client;
+    }
+
+    /// <summary>
+    /// Re-mints the user's bearer token against their current persisted access version after an access
+    /// change invalidated the previous token. This mirrors a fresh login without spending the shared
+    /// login rate-limit budget.
+    /// </summary>
+    public async Task RefreshAsync(ApplicationUser user)
+    {
+        var client = _clientsByUser[user.Id];
+        var accessVersion = await TestUsers.GetAccessVersionAsync(_factory, user.Id);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
     }
 
     private async Task BuildAsync()
@@ -92,7 +107,9 @@ internal sealed class ResourceScenario : IAsyncDisposable
         AdminClient = await ClientForAsync(Admin);
 
         ProjectP = await CreateProjectAsync(ManagerClient, "Project P");
+        await RefreshAsync(Manager);
         ProjectQ = await CreateProjectAsync(ManagerClient, "Project Q");
+        await RefreshAsync(Manager);
 
         await AddMemberAsync(ManagerClient, ProjectP, Leader.Id, RbacCatalog.TeamLeader);
         await AddMemberAsync(ManagerClient, ProjectP, EmployeeA.Id, RbacCatalog.Employee);
@@ -106,6 +123,13 @@ internal sealed class ResourceScenario : IAsyncDisposable
         {
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         }
+
+        // Membership changes bumped the affected members' access versions; refresh their tokens.
+        await RefreshAsync(Leader);
+        await RefreshAsync(EmployeeA);
+        await RefreshAsync(EmployeeB);
+        await RefreshAsync(Viewer);
+        await RefreshAsync(InactiveMember);
 
         TaskA = await CreateTaskAsync(ManagerClient, ProjectP, "Task A", EmployeeA.Id);
         TaskB = await CreateTaskAsync(ManagerClient, ProjectP, "Task B", EmployeeB.Id);
@@ -225,7 +249,9 @@ internal sealed class ResourceScenario : IAsyncDisposable
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+        var accessVersions = scope.ServiceProvider.GetRequiredService<IAccessVersionService>();
         var now = DateTimeOffset.UtcNow;
+        await using var transaction = await db.Database.BeginTransactionAsync();
         db.UserPermissions.Add(UserPermission.Create(
             Guid.NewGuid(),
             userId,
@@ -235,6 +261,9 @@ internal sealed class ResourceScenario : IAsyncDisposable
             now.AddMinutes(-5),
             now.AddHours(1)));
         await db.SaveChangesAsync();
+        // Model production: granting a permission bumps the target's access version, invalidating old tokens.
+        await accessVersions.IncrementAsync(userId, CancellationToken.None);
+        await transaction.CommitAsync();
     }
 
     public async Task<TaskSnapshot?> ReadTaskAsync(Guid taskId)

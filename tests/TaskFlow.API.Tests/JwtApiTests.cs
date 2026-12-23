@@ -14,7 +14,8 @@ using TaskFlow.Application.Common.Security;
 
 namespace TaskFlow.API.Tests;
 
-public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFactory>
+[Collection(SqlCollection.Name)]
+public sealed class JwtApiTests(TaskFlowApiFactory factory)
 {
     private static HttpRequestMessage GetMe(string? token = null, string scheme = "Bearer")
     {
@@ -59,16 +60,17 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
     [Fact]
     public async Task Valid_token_returns_the_current_user()
     {
-        var userId = Guid.NewGuid();
+        var user = await TestUsers.CreateAsync(factory);
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
         using var client = factory.CreateClient();
-        using var request = GetMe(JwtTestTokens.CreateValid(userId));
+        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion));
 
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var me = await response.Content.ReadFromJsonAsync<MeResponse>();
         Assert.NotNull(me);
-        Assert.Equal(userId, me.UserId);
+        Assert.Equal(user.Id, me.UserId);
     }
 
     [Fact]
@@ -131,11 +133,14 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
     [Fact]
     public async Task Token_expired_within_clock_skew_is_accepted()
     {
+        var user = await TestUsers.CreateAsync(factory);
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
         var now = DateTimeOffset.UtcNow;
         var token = JwtTestTokens.CreateWithExpiration(
-            Guid.NewGuid(),
+            user.Id,
             now.AddHours(-1),
-            now.AddSeconds(-15));
+            now.AddSeconds(-15),
+            accessVersion);
         using var client = factory.CreateClient();
         using var request = GetMe(token);
 
@@ -273,8 +278,9 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
     [Fact]
     public async Task Valid_token_with_approved_and_unapproved_claims_returns_only_approved_identity()
     {
-        var userId = Guid.NewGuid();
-        var token = JwtTestTokens.CreateWithClaims(userId, new Dictionary<string, object>
+        var user = await TestUsers.CreateAsync(factory);
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var token = JwtTestTokens.CreateWithClaims(user.Id, new Dictionary<string, object>
         {
             ["name"] = "demo-user",
             ["role"] = new[] { "Employee", "Viewer" },
@@ -283,7 +289,7 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
             ["email_verified"] = "true",
             ["security_stamp"] = "should-not-leak",
             ["email"] = "user@example.com",
-        });
+        }, accessVersion);
         using var client = factory.CreateClient();
         using var request = GetMe(token);
 
@@ -292,29 +298,30 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var me = await response.Content.ReadFromJsonAsync<MeResponse>();
         Assert.NotNull(me);
-        Assert.Equal(userId, me.UserId);
+        Assert.Equal(user.Id, me.UserId);
         Assert.Equal("demo-user", me.UserName);
         Assert.True(me.IsAuthenticated);
         Assert.Equal(["Employee", "Viewer"], me.Roles);
         Assert.Contains(me.Claims, claim => claim.Type == "department" && claim.Value == "Engineering");
         Assert.Contains(me.Claims, claim => claim.Type == "organizational_scope" && claim.Value == "Internal");
         Assert.Contains(me.Claims, claim => claim.Type == "email_verified" && claim.Value == "true");
-        Assert.DoesNotContain(me.Claims, claim => claim.Type is "security_stamp" or "email" or "sub" or "role" or "name" or "jti");
+        Assert.DoesNotContain(me.Claims, claim => claim.Type is "security_stamp" or "email" or "sub" or "role" or "name" or "jti" or "access_version");
     }
 
     [Fact]
     public async Task Valid_token_without_optional_claims_returns_200()
     {
-        var userId = Guid.NewGuid();
+        var user = await TestUsers.CreateAsync(factory);
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
         using var client = factory.CreateClient();
-        using var request = GetMe(JwtTestTokens.CreateValid(userId));
+        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion));
 
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var me = await response.Content.ReadFromJsonAsync<MeResponse>();
         Assert.NotNull(me);
-        Assert.Equal(userId, me.UserId);
+        Assert.Equal(user.Id, me.UserId);
         Assert.Null(me.UserName);
         Assert.True(me.IsAuthenticated);
         Assert.Empty(me.Roles);
@@ -366,26 +373,5 @@ public sealed class JwtApiTests(JwtApiFactory factory) : IClassFixture<JwtApiFac
         using var response = await client.GetAsync("/openapi/v1.json");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Auth_endpoint_returns_429_problem_when_rate_limit_is_exceeded()
-    {
-        using var client = factory.CreateClient();
-        for (var i = 0; i < 30; i++)
-        {
-            using var content = JsonContent.Create(new { });
-            using var response = await client.PostAsync("/api/auth/login", content);
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        }
-
-        using var limitedContent = JsonContent.Create(new { });
-        using var limited = await client.PostAsync("/api/auth/login", limitedContent);
-
-        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
-        Assert.Equal("application/problem+json", limited.Content.Headers.ContentType?.MediaType);
-        var problem = await ReadProblemBodyAsync(limited);
-        Assert.Equal(429, problem.GetProperty("status").GetInt32());
-        Assert.Equal("rate.limited", problem.GetProperty("code").GetString());
     }
 }

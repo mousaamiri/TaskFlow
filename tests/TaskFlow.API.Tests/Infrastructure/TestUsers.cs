@@ -3,9 +3,11 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Contracts;
 using TaskFlow.Infrastructure.Identity;
+using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests.Infrastructure;
 
@@ -50,6 +52,41 @@ internal static class TestUsers
         var token = await response.Content.ReadFromJsonAsync<LoginResponse>();
         Assert.NotNull(token);
         return token.AccessToken;
+    }
+
+    public static async Task<long> GetAccessVersionAsync(
+        WebApplicationFactory<Program> factory,
+        Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+        return await db.Users.AsNoTracking()
+            .Where(user => user.Id == userId)
+            .Select(user => user.AccessVersion)
+            .SingleAsync();
+    }
+
+    /// <summary>Logs the user in again through the real login endpoint and replaces the client's bearer token.</summary>
+    public static async Task ReloginAsync(HttpClient client, ApplicationUser user)
+    {
+        var token = await LoginAsync(client, user);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    /// <summary>
+    /// Builds a client carrying a freshly minted, correctly signed token bound to the user's current persisted
+    /// access version. It still passes through the real JWT and freshness validation but avoids spending the
+    /// shared login rate-limit budget in large scenario setups.
+    /// </summary>
+    public static async Task<HttpClient> CreateMintedClientAsync(
+        WebApplicationFactory<Program> factory,
+        ApplicationUser user)
+    {
+        var accessVersion = await GetAccessVersionAsync(factory, user.Id);
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+        return client;
     }
 
     public static async Task<HttpClient> CreateAuthorizedClientAsync(

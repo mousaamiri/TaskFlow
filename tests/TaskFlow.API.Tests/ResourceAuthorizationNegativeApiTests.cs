@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +23,7 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
         await scenario.GrantAsync(scenario.Viewer.Id, PermissionCodes.TasksCreate);
         await scenario.GrantAsync(scenario.Viewer.Id, PermissionCodes.TasksAssign);
         await scenario.GrantAsync(scenario.Viewer.Id, PermissionCodes.ProjectsUpdate);
+        await scenario.RefreshAsync(scenario.Viewer);
 
         // The grants are effective globally: the viewer's live permissions now include the write codes.
         var permissions = await RbacApi.CurrentPermissionsAsync(scenario.ViewerClient);
@@ -79,6 +81,7 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
         await scenario.GrantAsync(scenario.Admin.Id, PermissionCodes.ProjectsUpdate);
         await scenario.GrantAsync(scenario.Admin.Id, PermissionCodes.TasksRead);
         await scenario.GrantAsync(scenario.Admin.Id, PermissionCodes.TasksUpdate);
+        await scenario.RefreshAsync(scenario.Admin);
 
         // The admin has the global capabilities, so the project list succeeds but is empty (no memberships).
         var list = await scenario.AdminClient.GetFromJsonAsync<JsonElement>("/api/projects?pageSize=100");
@@ -210,7 +213,7 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
     }
 
     [Fact]
-    public async Task Member_management_guards_self_change_and_open_tasks_and_deactivation_revokes_access_with_same_jwt()
+    public async Task Member_management_guards_self_change_and_open_tasks_and_deactivation_invalidates_the_old_jwt()
     {
         await using var scenario = await ResourceScenario.CreateAsync(factory);
 
@@ -268,7 +271,17 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
 
         Assert.False((await scenario.ReadMemberAsync(scenario.ProjectP, scenario.EmployeeB.Id))!.IsActive);
 
-        // The same JWT still authenticates, but the record is now outside the actor's view.
+        // Phase 08: deactivation bumps EmployeeB's access version, so the old JWT is rejected everywhere.
+        await AssertUnauthorizedAsync(await scenario.EmployeeBClient.GetAsync("/api/me"));
+        await AssertUnauthorizedAsync(await scenario.EmployeeBClient.GetAsync(
+            $"/api/projects/{scenario.ProjectP}"));
+        await AssertUnauthorizedAsync(await scenario.EmployeeBClient.GetAsync(
+            $"/api/projects/{scenario.ProjectP}/tasks/{scenario.TaskB}"));
+        await AssertUnauthorizedAsync(await scenario.EmployeeBClient.GetAsync(
+            $"/api/projects/{scenario.ProjectP}/tasks"));
+
+        // A fresh token authenticates, but the deactivated membership is now outside the actor's view.
+        await scenario.RefreshAsync(scenario.EmployeeB);
         Assert.Equal(HttpStatusCode.OK, (await scenario.EmployeeBClient.GetAsync("/api/me")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await scenario.EmployeeBClient.GetAsync(
             $"/api/projects/{scenario.ProjectP}")).StatusCode);
@@ -360,6 +373,7 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
 
         // A fresh project with only the creator membership has no business dependency and can be deleted.
         var emptyProject = await scenario.CreateProjectAsync(scenario.ManagerClient, "Empty project");
+        await scenario.RefreshAsync(scenario.Manager);
         var emptyEtag = await GetProjectEtagAsync(scenario.ManagerClient, emptyProject);
         using (var deleted = await scenario.ManagerClient.SendAsync(
             ProjectApiClient.Delete($"/api/projects/{emptyProject}", emptyEtag)))
@@ -368,6 +382,10 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
         }
 
         Assert.False(await scenario.ProjectExistsAsync(emptyProject));
+        // Phase 08: deleting the project deactivates the creator's membership and bumps the access
+        // version, so the manager's previous JWT is rejected immediately.
+        await AssertUnauthorizedAsync(await scenario.ManagerClient.GetAsync("/api/me"));
+        await scenario.RefreshAsync(scenario.Manager);
         Assert.Equal(HttpStatusCode.NotFound, (await scenario.ManagerClient.GetAsync(
             $"/api/projects/{emptyProject}")).StatusCode);
     }
@@ -392,9 +410,35 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
         Assert.True(membership!.IsActive);
         Assert.Equal(TaskFlow.Domain.Projects.ProjectResponsibility.ProjectManager, membership.Responsibility);
 
-        // The membership grants no global capability: without Projects.Read the Location is 403.
+        // Phase 08: project creation bumps the creator's access version, so the old JWT is rejected.
+        await AssertUnauthorizedAsync(await creatorClient.GetAsync("/api/me"));
+        await AssertUnauthorizedAsync(await creatorClient.GetAsync($"/api/projects/{projectId}"));
+
+        // After refreshing the token, the membership still grants no global capability: without
+        // Projects.Read the Location is 403.
+        await RefreshTokenAsync(creatorClient, creator.Id);
         Assert.Equal(HttpStatusCode.Forbidden, (await creatorClient.GetAsync($"/api/projects/{projectId}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await creatorClient.GetAsync("/api/projects")).StatusCode);
+    }
+
+    private async Task RefreshTokenAsync(HttpClient client, Guid userId)
+    {
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, userId);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(userId, accessVersion));
+    }
+
+    private static async Task AssertUnauthorizedAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.Contains(
+                response.Headers.WwwAuthenticate,
+                header => string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("auth.unauthorized", (await RbacApi.JsonAsync(response)).GetProperty("code").GetString());
+        }
     }
 
     private async Task GrantAsync(Guid userId, string permissionCode)

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
+using TaskFlow.Application.Common.Security;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
@@ -44,6 +45,15 @@ public static class DependencyInjection
                         if (!SubjectClaimValidator.IsValid(context.Principal))
                         {
                             context.Fail("Token does not contain a single valid subject claim.");
+                            return Task.CompletedTask;
+                        }
+
+                        // Pure claim-shape validation belongs to the authentication event. The live account and
+                        // version comparison runs in AccessStateValidationMiddleware so a database failure can
+                        // surface as 500 rather than being converted into an authentication failure.
+                        if (!AccessVersionClaimValidator.TryRead(context.Principal, out _))
+                        {
+                            context.Fail("Token does not contain a single valid access version claim.");
                         }
 
                         return Task.CompletedTask;
@@ -86,6 +96,9 @@ public static class DependencyInjection
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped<ITokenService, JwtTokenService>();
         services.AddScoped<IUserClaimsProvider, UserClaimsProvider>();
+        services.AddScoped<IAccessStateReader, AccessStateReader>();
+        services.AddScoped<IAccessVersionService, AccessVersionService>();
+        services.AddScoped<IAccountStatusService, AccountStatusService>();
         services.AddScoped<IAccountMail, AccountMail>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();

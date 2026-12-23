@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۸: جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md)
+
 [فاز ۷: Policy پویا و مجوز مبتنی بر منبع (عضویت پروژه و مالکیت کار)](docs/phase07-deliverables.fa.md)
 
 [فاز ۶: RBAC، نقش‌ها، Permissionها، نگاشت نقش و Grant موقت](docs/phase06-deliverables.fa.md)
@@ -101,6 +103,9 @@ src/TaskFlow.Infrastructure/Security/
 [۰۰۰۶](docs/adr/0006-lifetime-claims-issuer-audience.md) و
 [۰۰۰۷](docs/adr/0007-bearer-validation-and-authentication-pipeline.md) آمده است.
 
+> **به‌روزرسانی فاز ۸:** Access Version و اعتبارسنجی تازگی اضافه شد؛ توکن‌ها دیگر تا `exp` غیرقابل‌ابطال
+> نیستند و پس از تغییر دسترسی مؤثر، توکن قدیمی `401` می‌گیرد. جزئیات در [فاز ۸](#فاز-۸--جریان-امنیتی-سرتاسری-access-versioning-تازگی-jwt-و-سازگاری-مجوز).
+
 ## فاز ۵ — Claimها، تجمیع امن و Current User
 
 فاز ۵ مسیر کامل «هویت معتبر → Claim → JWT → `ClaimsPrincipal` → `HttpContext.User` → `/api/me`» را
@@ -147,6 +152,27 @@ Claimهای داخل JWT هرگز مبنای مجوز نیستند. `/api/projec
 `TaskItems` را می‌سازد. جزئیات، ماتریس، ERD، توالی، انتقال پروژه‌های قبلی و دموی مربی در
 [تحویلی‌های فاز ۷](docs/phase07-deliverables.fa.md) و
 [تصمیم ۰۰۱۰](docs/adr/0010-resource-authorization-and-dynamic-policies.md) آمده است.
+
+## فاز ۸ — جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)
+
+فاز ۸ مسیر کامل «ورود → Claim → JWT → اعتبارسنجی → تازگی → مجوز → رکورد» را می‌بندد و تضمین می‌کند
+**توکن قدیمی پس از تغییر دسترسی دیگر پذیرفته نشود**. `ApplicationUser.AccessVersion` (bigint، `NOT NULL`،
+مقدار اولیه `1`) اضافه شد و Migration `AddUserAccessVersion` آن را می‌سازد. `JwtTokenService` claim
+`access_version` را به‌صورت canonical صادر می‌کند؛ این claim سرورمحور است و از Claimهای ذخیره‌شده/ورودی
+کلاینت قابل override نیست. `AccessStateValidationMiddleware` پس از احراز هویت و پیش از مجوز، وضعیت زندهٔ
+کاربر (`AccessVersion`، `IsActive`، `EmailConfirmed`) را با projection کوچک و بدون tracking می‌خواند و
+توکن کهنه/حساب غیرفعال/تأییدنشده را با `401` + `WWW-Authenticate: Bearer` رد می‌کند؛ خطای دیتابیس به
+`500 server.error` بدون افشای جزئیات می‌رسد (نه `401` جعلی). هر تغییر دسترسی مؤثر — نقش کاربر، Permission
+یک نقش (همهٔ اعضا)، Grant مستقیم، عضویت پروژه، ایجاد/حذف پروژه، بازنشانی رمز، وضعیت حساب و Bootstrap —
+در **همان تراکنش** نسخه را با `AccessVersion + 1` (و `ConcurrencyStamp` جدید) افزایش می‌دهد. انقضای Grant
+نسخه را افزایش نمی‌دهد و در لحظهٔ تصمیم‌گیری سمت سرور اعمال می‌شود (`403` با JWT معتبر). ورود با
+snapshot consistency (reload کاربر، بررسی رمز و نسخه از یک ردیف، حداکثر ۳ تلاش) توکن ناسازگار صادر
+نمی‌کند. جزئیات، ماتریس ابطال، نمودارها، ۲۲ پرسش آموزشی و دموی مربی در
+[تحویلی‌های فاز ۸](docs/phase08-deliverables.fa.md) و
+[تصمیم ۰۰۱۲](docs/adr/0012-access-versioning-and-jwt-freshness.md) آمده است.
+
+> **سازگاری:** توکن‌های صادرشده پیش از استقرار فاز ۸ (فاقد `access_version`) با `401` رد می‌شوند و نیازمند
+> ورود مجدد هستند. `refresh token`، logout، session و TOTP همچنان خارج از دامنه‌اند.
 
 ## نگاشت اشیاء با Mapster (فاز ۷)
 
@@ -276,6 +302,28 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 نمونهٔ کامل درخواست‌ها (شامل `428`/`412` و `409`) در
 [docs/requests/phase07-resource-authorization.http](docs/requests/phase07-resource-authorization.http) است.
 
+## دموی Access Version و تازگی JWT (فاز ۸)
+
+1. پیش‌نیاز: کاربر عادی نباید از قبل نقش `roleId` را داشته باشد (وگرنه `409`) و برای مرحلهٔ عضویت باید
+   عضو فعال `projectId` باشد. برای غیرفعال‌سازی عضویت از توکن `ProjectManager` استفاده کنید (`Admin`
+   مجوز bypass عضویت ندارد). برای دیکود JWT از اسکریپت PowerShell داخل فایل HTTP استفاده کنید و توکن را
+   هرگز به سایت‌های بیرونی نسپارید.
+2. با کاربر عادی `POST /api/auth/login` بزنید و `accessToken` را در `jwtA` بگذارید؛ در payload، claim
+   `access_version` (مثلاً `"1"`) را ببینید.
+3. `GET /api/me` و `GET /api/projects/{id}` با `jwtA` → `200`.
+4. با مدیر نقش یا Permission نقش کاربر را عوض کنید (`PUT /api/admin/users/{id}/roles/{roleId}` یا
+   `DELETE /api/admin/roles/{roleId}/permissions/{code}`؛ نقش‌های seed شده همهٔ Permissionهای سقف خود را
+   دارند، پس `PUT` کدِ از قبل نگاشت‌شده `409` می‌دهد و `DELETE` مسیر قابل اجراست).
+5. همان `jwtA` را دوباره بفرستید → `401 auth.unauthorized` (نه `403`).
+6. ورود مجدد → `jwtB` با `access_version` جدید؛ `/api/me` → `200` و عملیات بدون مجوز → `403`.
+7. عضویت پروژه را غیرفعال کنید → `jwtB` کهنه می‌شود (`401`)؛ ورود مجدد → `404` محلی.
+8. Grant موقت بسازید و زمان را از انقضا بگذرانید → JWT معتبر (`/api/me` 200) اما عملیات `403`.
+   توجه: در محیط Dev، مسیر ساخت Grant به‌خاطر `DenyAllPrivilegedAssurance` `403` می‌دهد؛ سناریوی کامل
+   در `RbacGrantApiTests` با آداپتور تستی پوشش داده شده است.
+
+نمونهٔ کامل درخواست‌ها در
+[docs/requests/phase08-end-to-end-security.http](docs/requests/phase08-end-to-end-security.http) است.
+
 ## دموی CRUD و قرارداد عمومی
 
 1. `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` پاسخ `201`، شناسهٔ پروژه و هدر `Location` می‌دهد. نام پس از trim باید ۱ تا ۱۵۰ نویسه باشد. توضیح اختیاری و حداکثر ۲۰۰۰ نویسه است.
@@ -316,8 +364,15 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 با همان JWT و رقابت واقعی با context/connection مستقل است. برای جزئیات به
 [تحویلی‌های فاز ۷](docs/phase07-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۸ شامل اعتبارسنجی شکل `access_version` (۲۰ تست Application)، JWT/freshness واقعی
+(`AccessVersionJwtApiTests`)، سناریوهای سرتاسری ابطال (`AccessVersionE2eApiTests`)، هم‌زمانی
+(`AccessVersionConcurrencyApiTests`) و خطای زیرساخت (`AccessVersionInfrastructureFailureApiTests`) هستند.
+مجموع تست‌های پروژه پس از فاز ۸: **۶۴۵** (Domain 96، Application 312، API 237). برای جزئیات به
+[تحویلی‌های فاز ۸](docs/phase08-deliverables.fa.md) مراجعه کنید.
+
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۰۸ — جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md) و [تصمیم ۰۰۱۲ — نسخه‌بندی دسترسی و اعتبارسنجی فوری تازگی JWT](docs/adr/0012-access-versioning-and-jwt-freshness.md)
 - [تصمیم ۰۰۱۱ — پذیرش Mapster برای نگاشت صریح اشیاء](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md)
 - [تحویلی‌های فاز ۰۷ — Policy پویا و مجوز مبتنی بر منبع](docs/phase07-deliverables.fa.md) و [تصمیم ۰۰۱۰ — Policy پویا و مجوز مبتنی بر منبع](docs/adr/0010-resource-authorization-and-dynamic-policies.md)
 - [تحویلی‌های فاز ۰۵ — Claimها، تجمیع امن و Current User](docs/phase05-deliverables.fa.md) و [تصمیم ۰۰۰۸ — Claimها، تجمیع امن و Current User](docs/adr/0008-claims-and-current-user.md)

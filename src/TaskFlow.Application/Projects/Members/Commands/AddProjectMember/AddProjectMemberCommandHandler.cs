@@ -14,6 +14,7 @@ public sealed class AddProjectMemberCommandHandler(
     IRbacStore rbacStore,
     IUnitOfWork unitOfWork,
     IDatabaseLock databaseLock,
+    IAccessVersionService accessVersions,
     TimeProvider timeProvider)
     : ICommandHandler<AddProjectMemberCommand, Guid>
 {
@@ -85,6 +86,7 @@ public sealed class AddProjectMemberCommandHandler(
                 return DomainErrorMapping.ToError(exception);
             }
 
+            await accessVersions.IncrementAsync(existing.UserId, cancellationToken);
             return existing.UserId;
         }
 
@@ -92,6 +94,7 @@ public sealed class AddProjectMemberCommandHandler(
         {
             var member = ProjectMember.Create(request.ProjectId, request.UserId, responsibility, now);
             members.Add(member);
+            await accessVersions.IncrementAsync(member.UserId, cancellationToken);
             return member.UserId;
         }
         catch (DomainException exception)

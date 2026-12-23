@@ -69,7 +69,19 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
         var reset = new { email, mail.Token, newPassword };
         await Post("reset-password", reset, HttpStatusCode.NoContent);
         await Post("reset-password", reset, HttpStatusCode.BadRequest);
-        await LoginForToken(newPassword);
+
+        // A password reset is a security event: the token issued before the reset must stop working.
+        using (var staleRequest = new HttpRequestMessage(HttpMethod.Get, "/api/me"))
+        {
+            staleRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            using var staleResponse = await client.SendAsync(staleRequest);
+            Assert.Equal(HttpStatusCode.Unauthorized, staleResponse.StatusCode);
+            Assert.Equal("application/problem+json", staleResponse.Content.Headers.ContentType?.MediaType);
+            using var staleDocument = JsonDocument.Parse(await staleResponse.Content.ReadAsStringAsync());
+            Assert.Equal("auth.unauthorized", staleDocument.RootElement.GetProperty("code").GetString());
+        }
+
+        var freshToken = await LoginForToken(newPassword);
         for (var i = 0; i < 5; i++)
         {
             await Post("login", new { email, password }, HttpStatusCode.Unauthorized);
@@ -82,7 +94,7 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
         Assert.True(await db.Set<UserProfile>().AnyAsync(p => p.UserId == user.Id));
 
         using var meRequest = new HttpRequestMessage(HttpMethod.Get, "/api/me");
-        meRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        meRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", freshToken);
         using var meResponse = await client.SendAsync(meRequest);
         Assert.Equal(HttpStatusCode.OK, meResponse.StatusCode);
         var me = await meResponse.Content.ReadFromJsonAsync<MeResponse>();

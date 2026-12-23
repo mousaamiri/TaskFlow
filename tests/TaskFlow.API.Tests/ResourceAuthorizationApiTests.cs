@@ -15,6 +15,7 @@ public sealed class ResourceAuthorizationApiTests(TaskFlowApiFactory factory)
     {
         await using var scenario = await ResourceScenario.CreateAsync(factory);
         var projectId = await scenario.CreateProjectAsync(scenario.ManagerClient, "Reactivation project");
+        await scenario.RefreshAsync(scenario.Manager);
         var userId = scenario.EmployeeA.Id;
         await scenario.AddMemberAsync(scenario.ManagerClient, projectId, userId, "Employee");
         var staleEtag = await scenario.GetMemberEtagAsync(scenario.ManagerClient, projectId, userId);

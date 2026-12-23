@@ -22,16 +22,21 @@ public sealed class MappingOverPostingApiTests(TaskFlowApiFactory factory)
                 id = attackerId,
                 createdAtUtc = "2000-01-01T00:00:00Z",
                 rowVersion = "AQID",
+                accessVersion = 999L,
             });
         Assert.Equal(HttpStatusCode.Created, createProject.StatusCode);
         var projectId = (await RbacApi.JsonAsync(createProject)).GetProperty("id").GetGuid();
         Assert.NotEqual(attackerId, projectId);
+
+        // Creating the project bumped the manager's access version; re-mint before the follow-up reads.
+        await scenario.RefreshAsync(scenario.Manager);
 
         using var getProject = await scenario.ManagerClient.GetAsync($"/api/projects/{projectId}");
         Assert.Equal(HttpStatusCode.OK, getProject.StatusCode);
         var project = await RbacApi.JsonAsync(getProject);
         Assert.Equal(projectId, project.GetProperty("id").GetGuid());
         Assert.True(project.GetProperty("createdAtUtc").GetDateTimeOffset().Year >= 2024);
+        Assert.False(project.TryGetProperty("accessVersion", out _));
 
         using var createTask = await scenario.ManagerClient.PostAsJsonAsync(
             $"/api/projects/{scenario.ProjectP}/tasks",
@@ -45,6 +50,7 @@ public sealed class MappingOverPostingApiTests(TaskFlowApiFactory factory)
                 createdBy = scenario.EmployeeA.Id,
                 status = "Done",
                 rowVersion = "AQID",
+                accessVersion = 999L,
             });
         Assert.Equal(HttpStatusCode.Created, createTask.StatusCode);
         var taskId = (await RbacApi.JsonAsync(createTask)).GetProperty("id").GetGuid();
@@ -58,6 +64,7 @@ public sealed class MappingOverPostingApiTests(TaskFlowApiFactory factory)
         Assert.Equal("Todo", task.GetProperty("status").GetString());
         Assert.True(task.TryGetProperty("etag", out _));
         Assert.False(task.TryGetProperty("rowVersion", out _));
+        Assert.False(task.TryGetProperty("accessVersion", out _));
 
         using var createMember = await scenario.ManagerClient.PostAsJsonAsync(
             $"/api/projects/{scenario.ProjectP}/members",
@@ -68,6 +75,7 @@ public sealed class MappingOverPostingApiTests(TaskFlowApiFactory factory)
                 projectId = scenario.ProjectQ,
                 isActive = false,
                 joinedAtUtc = "2000-01-01T00:00:00Z",
+                accessVersion = 999L,
             });
         Assert.Equal(HttpStatusCode.Created, createMember.StatusCode);
 
@@ -80,5 +88,6 @@ public sealed class MappingOverPostingApiTests(TaskFlowApiFactory factory)
         Assert.Equal(scenario.ProjectP, member.GetProperty("projectId").GetGuid());
         Assert.True(member.GetProperty("isActive").GetBoolean());
         Assert.True(member.GetProperty("joinedAtUtc").GetDateTimeOffset().Year >= 2024);
+        Assert.False(member.TryGetProperty("accessVersion", out _));
     }
 }

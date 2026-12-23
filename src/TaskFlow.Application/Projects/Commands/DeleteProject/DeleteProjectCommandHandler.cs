@@ -16,7 +16,8 @@ public sealed class DeleteProjectCommandHandler(
     IResourceAccess resourceAccess,
     ICurrentUser currentUser,
     IUnitOfWork unitOfWork,
-    IDatabaseLock databaseLock)
+    IDatabaseLock databaseLock,
+    IAccessVersionService accessVersions)
     : ICommandHandler<DeleteProjectCommand>
 {
     public async Task<Result> Handle(DeleteProjectCommand request, CancellationToken cancellationToken)
@@ -62,6 +63,8 @@ public sealed class DeleteProjectCommandHandler(
         repository.SetExpectedRowVersion(project, expectedVersion);
         repository.Remove(project);
 
+        // Deleting the project removes the active memberships, so every active member's access changes.
+        await accessVersions.IncrementActiveProjectMembersAsync(request.Id, cancellationToken);
         return Result.Success();
     }
 }

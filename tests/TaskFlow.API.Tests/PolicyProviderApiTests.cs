@@ -105,7 +105,7 @@ public sealed class PolicyProviderApiTests(TaskFlowApiFactory factory)
     public async Task Authenticated_user_without_the_permission_is_forbidden_by_the_dynamic_policy()
     {
         var user = await RbacApi.CreateUserAsync(factory);
-        using var client = await TestUsers.CreateClientForUserAsync(factory, user);
+        using var client = await TestUsers.CreateMintedClientAsync(factory, user);
 
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/projects")).StatusCode);

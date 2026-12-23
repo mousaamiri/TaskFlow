@@ -11,7 +11,8 @@ public sealed class ChangeProjectMemberRoleCommandHandler(
     IResourceAccess resourceAccess,
     ICurrentUser currentUser,
     IUnitOfWork unitOfWork,
-    IDatabaseLock databaseLock)
+    IDatabaseLock databaseLock,
+    IAccessVersionService accessVersions)
     : ICommandHandler<ChangeProjectMemberRoleCommand>
 {
     public async Task<Result> Handle(ChangeProjectMemberRoleCommand request, CancellationToken cancellationToken)
@@ -87,6 +88,7 @@ public sealed class ChangeProjectMemberRoleCommandHandler(
         }
 
         members.SetExpectedRowVersion(target, expectedVersion);
+        await accessVersions.IncrementAsync(target.UserId, cancellationToken);
         return Result.Success();
     }
 }
