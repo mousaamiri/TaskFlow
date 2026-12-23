@@ -14,7 +14,10 @@ namespace TaskFlow.API.Middleware;
 /// </summary>
 internal sealed class AccessStateValidationMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext context, IAccessStateReader accessStateReader)
+    public async Task InvokeAsync(
+        HttpContext context,
+        IAccessStateReader accessStateReader,
+        TimeProvider timeProvider)
     {
         var endpoint = context.GetEndpoint();
         var isPublic = endpoint is null
@@ -23,17 +26,22 @@ internal sealed class AccessStateValidationMiddleware(RequestDelegate next)
         if (!isPublic && context.User.Identity?.IsAuthenticated == true)
         {
             if (!AccessVersionClaimValidator.TryRead(context.User, out var tokenVersion)
+                || !SessionIdClaimValidator.TryRead(context.User, out var sessionId)
                 || !TryGetUserId(context.User, out var userId))
             {
                 Reject(context);
                 return;
             }
 
-            var state = await accessStateReader.GetAsync(userId, context.RequestAborted);
+            var state = await accessStateReader.GetWithSessionAsync(userId, sessionId, context.RequestAborted);
             if (state is null
                 || !state.IsActive
                 || !state.IsEmailConfirmed
-                || state.AccessVersion != tokenVersion)
+                || state.AccessVersion != tokenVersion
+                || state.SessionUserId != userId
+                || state.SessionRevoked
+                || state.SessionExpiresAtUtc <= timeProvider.GetUtcNow()
+                || state.SessionAccessVersionAtLogin != tokenVersion)
             {
                 Reject(context);
                 return;

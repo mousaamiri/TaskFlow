@@ -17,11 +17,11 @@ internal static class JwtTestTokens
 
     private static readonly JsonWebTokenHandler Handler = new();
 
-    public static string CreateValid(Guid userId, long accessVersion = 1)
+    public static string CreateValid(Guid userId, long accessVersion = 1, Guid? sessionId = null)
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            ClaimsForUser(userId, accessVersion),
+            ClaimsForUser(userId, accessVersion, sessionId ?? Guid.NewGuid()),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -33,10 +33,11 @@ internal static class JwtTestTokens
     public static string CreateWithClaims(
         Guid userId,
         IReadOnlyDictionary<string, object> extraClaims,
-        long accessVersion = 1)
+        long accessVersion = 1,
+        Guid? sessionId = null)
     {
         var now = DateTimeOffset.UtcNow;
-        var claims = ClaimsForUser(userId, accessVersion);
+        var claims = ClaimsForUser(userId, accessVersion, sessionId ?? Guid.NewGuid());
         foreach (var (type, value) in extraClaims)
         {
             claims[type] = value;
@@ -44,6 +45,19 @@ internal static class JwtTestTokens
 
         return Create(
             claims,
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithoutSessionId(Guid userId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Create(
+            ClaimsForUser(userId, 1, sessionId: null),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -127,10 +141,11 @@ internal static class JwtTestTokens
         Guid userId,
         DateTimeOffset issuedAt,
         DateTimeOffset expires,
-        long accessVersion = 1)
+        long accessVersion = 1,
+        Guid? sessionId = null)
     {
         return Create(
-            ClaimsForUser(userId, accessVersion),
+            ClaimsForUser(userId, accessVersion, sessionId ?? Guid.NewGuid()),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -262,16 +277,20 @@ internal static class JwtTestTokens
 
     private static Dictionary<string, object> ClaimsForUser(Guid? userId)
     {
-        return ClaimsForUser(userId, 1);
+        return ClaimsForUser(userId, 1, null);
     }
 
-    private static Dictionary<string, object> ClaimsForUser(Guid? userId, long accessVersion)
+    private static Dictionary<string, object> ClaimsForUser(Guid? userId, long accessVersion, Guid? sessionId = null)
     {
         var claims = new Dictionary<string, object>
         {
             ["jti"] = Guid.NewGuid().ToString("N"),
             ["access_version"] = accessVersion.ToString(CultureInfo.InvariantCulture),
         };
+        if (sessionId is not null)
+        {
+            claims["sid"] = sessionId.Value.ToString("N");
+        }
         if (userId is not null)
         {
             claims["sub"] = userId.Value.ToString();
