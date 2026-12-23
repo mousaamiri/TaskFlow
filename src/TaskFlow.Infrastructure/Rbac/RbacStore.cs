@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Common;
@@ -13,7 +14,8 @@ namespace TaskFlow.Infrastructure.Rbac;
 internal sealed class RbacStore(
     TaskFlowDbContext db,
     UserManager<ApplicationUser> users,
-    TimeProvider timeProvider) : IRbacStore
+    TimeProvider timeProvider,
+    IAccessVersionService accessVersions) : IRbacStore
 {
     public async Task<IReadOnlyList<RoleInfo>> ListRolesAsync(CancellationToken cancellationToken)
     {
@@ -141,6 +143,7 @@ internal sealed class RbacStore(
             return Error.Conflict("role_permission.already_exists", "The role already has this permission.");
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         db.RolePermissions.Add(new RolePermission(roleId, permissionId));
         try
         {
@@ -152,6 +155,8 @@ internal sealed class RbacStore(
             return Error.Conflict("role_permission.already_exists", "The role already has this permission.");
         }
 
+        await accessVersions.IncrementRoleMembersAsync(roleId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
 
@@ -160,17 +165,17 @@ internal sealed class RbacStore(
         Guid permissionId,
         CancellationToken cancellationToken)
     {
-        var mapping = await db.RolePermissions
-            .SingleOrDefaultAsync(
-                candidate => candidate.RoleId == roleId && candidate.PermissionId == permissionId,
-                cancellationToken);
-        if (mapping is null)
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var affected = await db.RolePermissions
+            .Where(candidate => candidate.RoleId == roleId && candidate.PermissionId == permissionId)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (affected == 0)
         {
             return Error.NotFound("role_permission.not_found", "The role does not have this permission.");
         }
 
-        db.RolePermissions.Remove(mapping);
-        await db.SaveChangesAsync(cancellationToken);
+        await accessVersions.IncrementRoleMembersAsync(roleId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
 
@@ -189,6 +194,7 @@ internal sealed class RbacStore(
             return Error.NotFound("user.not_found", "User was not found.");
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
             var result = await users.AddToRoleAsync(user, role.Name!);
@@ -203,6 +209,8 @@ internal sealed class RbacStore(
             return Error.Conflict("role.already_assigned", "The user already has this role.");
         }
 
+        await accessVersions.IncrementAsync(userId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
 
@@ -215,6 +223,20 @@ internal sealed class RbacStore(
         if (role is null)
         {
             return Error.NotFound("role.not_found", "Role was not found.");
+        }
+
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null)
+        {
+            return Error.NotFound("user.not_found", "User was not found.");
+        }
+
+        var isAssigned = await db.UserRoles.AnyAsync(
+            mapping => mapping.UserId == userId && mapping.RoleId == roleId,
+            cancellationToken);
+        if (!isAssigned)
+        {
+            return Result.Success();
         }
 
         var isSuperAdminRole = string.Equals(
@@ -233,18 +255,13 @@ internal sealed class RbacStore(
             }
         }
 
-        var user = await users.FindByIdAsync(userId.ToString());
-        if (user is null)
-        {
-            return Error.NotFound("user.not_found", "User was not found.");
-        }
-
         var result = await users.RemoveFromRoleAsync(user, role.Name!);
         if (!result.Succeeded)
         {
             return Error.Conflict("role.remove_failed", "The role could not be removed.");
         }
 
+        await accessVersions.IncrementAsync(userId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -320,6 +337,7 @@ internal sealed class RbacStore(
                 "An active grant already exists for this user and permission.");
         }
 
+        await accessVersions.IncrementAsync(userId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return new GrantInfo(
@@ -343,7 +361,7 @@ internal sealed class RbacStore(
         var now = timeProvider.GetUtcNow();
         var existing = await db.UserPermissions.AsNoTracking()
             .Where(grant => grant.Id == grantId && grant.UserId == userId)
-            .Select(grant => new { grant.Id, grant.RevokedAtUtc })
+            .Select(grant => new { grant.Id, grant.PermissionId, grant.RevokedAtUtc })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (existing is null)
@@ -356,6 +374,11 @@ internal sealed class RbacStore(
             return Error.Conflict("grant.already_revoked", "The grant is already revoked.");
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await RbacSqlLocks.AcquireAsync(
+            db,
+            $"TaskFlow:Grant:{userId:N}:{existing.PermissionId:N}",
+            cancellationToken);
         var affected = await db.UserPermissions
             .Where(grant => grant.Id == grantId && grant.UserId == userId && grant.RevokedAtUtc == null)
             .ExecuteUpdateAsync(
@@ -364,9 +387,14 @@ internal sealed class RbacStore(
                     .SetProperty(grant => grant.RevokedBy, revokedBy),
                 cancellationToken);
 
-        return affected == 0
-            ? Error.Conflict("grant.already_revoked", "The grant is already revoked.")
-            : Result.Success();
+        if (affected == 0)
+        {
+            return Error.Conflict("grant.already_revoked", "The grant is already revoked.");
+        }
+
+        await accessVersions.IncrementAsync(userId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Result.Success();
     }
 
     private async Task<bool> IsEligibleSuperAdminAsync(Guid userId, CancellationToken cancellationToken)

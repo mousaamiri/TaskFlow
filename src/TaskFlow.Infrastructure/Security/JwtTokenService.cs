@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -42,6 +43,7 @@ internal sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider
         {
             [CustomClaimTypes.Subject] = subject.UserId.ToString(),
             [CustomClaimTypes.JwtId] = Guid.NewGuid().ToString("N"),
+            [CustomClaimTypes.AccessVersion] = subject.AccessVersion.ToString(CultureInfo.InvariantCulture),
         };
 
         var roles = subject.Roles

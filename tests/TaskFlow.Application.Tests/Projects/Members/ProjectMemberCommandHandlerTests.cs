@@ -24,6 +24,7 @@ public class ProjectMemberCommandHandlerTests
     private readonly Mock<IRbacStore> _rbacStore = new(MockBehavior.Strict);
     private readonly Mock<IUnitOfWork> _unitOfWork = new(MockBehavior.Strict);
     private readonly Mock<IDatabaseLock> _databaseLock = new(MockBehavior.Strict);
+    private readonly Mock<IAccessVersionService> _accessVersions = new(MockBehavior.Strict);
     private readonly Mock<TimeProvider> _timeProvider = new(MockBehavior.Strict);
 
     public ProjectMemberCommandHandlerTests()
@@ -46,6 +47,7 @@ public class ProjectMemberCommandHandlerTests
         _rbacStore.Object,
         _unitOfWork.Object,
         _databaseLock.Object,
+        _accessVersions.Object,
         _timeProvider.Object);
 
     private ChangeProjectMemberRoleCommandHandler ChangeRoleSut() => new(
@@ -53,14 +55,16 @@ public class ProjectMemberCommandHandlerTests
         _resourceAccess.Object,
         _currentUser.Object,
         _unitOfWork.Object,
-        _databaseLock.Object);
+        _databaseLock.Object,
+        _accessVersions.Object);
 
     private DeactivateProjectMemberCommandHandler DeactivateSut() => new(
         _members.Object,
         _resourceAccess.Object,
         _currentUser.Object,
         _unitOfWork.Object,
-        _databaseLock.Object);
+        _databaseLock.Object,
+        _accessVersions.Object);
 
     private void AllowManager()
     {
@@ -109,6 +113,9 @@ public class ProjectMemberCommandHandlerTests
         _members
             .Setup(members => members.Add(It.IsAny<ProjectMember>()))
             .Callback<ProjectMember>(member => added = member);
+        _accessVersions
+            .Setup(accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
 
         var result = await AddSut().Handle(
             new AddProjectMemberCommand(ProjectId, TargetId, "Employee"),
@@ -119,12 +126,18 @@ public class ProjectMemberCommandHandlerTests
         var member = Assert.IsType<ProjectMember>(added);
         Assert.Equal(ProjectResponsibility.Employee, member.Responsibility);
         Assert.True(member.IsActive);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
     public async Task AddMember_reactivates_an_inactive_membership_instead_of_adding_a_second_row()
     {
         var inactive = SetupInactiveMember();
+        _accessVersions
+            .Setup(accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
 
         var result = await AddSut().Handle(
             new AddProjectMemberCommand(ProjectId, TargetId, "TeamLeader", Version),
@@ -134,6 +147,9 @@ public class ProjectMemberCommandHandlerTests
         Assert.True(inactive.IsActive);
         Assert.Equal(ProjectResponsibility.TeamLeader, inactive.Responsibility);
         _members.Verify(members => members.Add(It.IsAny<ProjectMember>()), Times.Never);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
@@ -305,6 +321,9 @@ public class ProjectMemberCommandHandlerTests
             .Setup(members => members.CountActiveManagersAsync(ProjectId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(2);
         _members.Setup(members => members.SetExpectedRowVersion(target, Version));
+        _accessVersions
+            .Setup(accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
 
         var result = await ChangeRoleSut().Handle(
             new ChangeProjectMemberRoleCommand(ProjectId, TargetId, "Employee", Version),
@@ -312,6 +331,9 @@ public class ProjectMemberCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal(ProjectResponsibility.Employee, target.Responsibility);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
@@ -428,6 +450,9 @@ public class ProjectMemberCommandHandlerTests
             .Setup(members => members.HasOpenTasksAsync(ProjectId, TargetId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         _members.Setup(members => members.SetExpectedRowVersion(target, Version));
+        _accessVersions
+            .Setup(accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
 
         var result = await DeactivateSut().Handle(
             new DeactivateProjectMemberCommand(ProjectId, TargetId, Version),
@@ -435,5 +460,8 @@ public class ProjectMemberCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         Assert.False(target.IsActive);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementAsync(TargetId, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 }

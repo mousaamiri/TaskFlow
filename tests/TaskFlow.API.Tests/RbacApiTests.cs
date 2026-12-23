@@ -2,12 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
 using TaskFlow.Application.Common.Security;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Rbac;
+using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests;
@@ -17,12 +19,35 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
 {
     private static readonly JsonSerializerOptions Json = RbacApi.Json;
 
+    private static async Task<HttpClient> MintedClientAsync(
+        WebApplicationFactory<Program> host,
+        ApplicationUser user) =>
+        await TestUsers.CreateMintedClientAsync(host, user);
+
+    private static async Task ReMintAsync(
+        WebApplicationFactory<Program> host,
+        HttpClient client,
+        ApplicationUser user)
+    {
+        var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+    }
+
+    private static async Task ReloginFreshAsync(HttpClient client, ApplicationUser user)
+    {
+        // The access-state middleware rejects any request carrying a stale bearer token, including the login
+        // call itself, so drop the old header before logging in again.
+        client.DefaultRequestHeaders.Authorization = null;
+        await TestUsers.ReloginAsync(client, user);
+    }
+
     [Fact]
     public async Task Admin_can_read_roles_and_permissions_catalog()
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
-        using var client = await TestUsers.CreateClientForUserAsync(host, admin);
+        using var client = await MintedClientAsync(host, admin);
 
         var roles = await client.GetFromJsonAsync<JsonElement>("/api/admin/roles", Json);
         Assert.Equal(6, roles.GetArrayLength());
@@ -49,7 +74,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/admin/roles")).StatusCode);
 
         var user = await RbacApi.CreateUserAsync(factory);
-        using var client = await TestUsers.CreateClientForUserAsync(host, user);
+        using var client = await MintedClientAsync(host, user);
 
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/me")).StatusCode);
         Assert.Empty(await RbacApi.CurrentPermissionsAsync(client));
@@ -64,12 +89,15 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var viewer = await RbacApi.CreateUserAsync(factory, "Viewer");
         var manager = await RbacApi.CreateUserAsync(factory, "ProjectManager");
-        using var viewerClient = await TestUsers.CreateClientForUserAsync(host, viewer);
-        using var managerClient = await TestUsers.CreateClientForUserAsync(host, manager);
+        using var viewerClient = await MintedClientAsync(host, viewer);
+        using var managerClient = await MintedClientAsync(host, manager);
 
         var created = await managerClient.PostAsJsonAsync("/api/projects", new { name = "Readable", description = (string?)null });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var projectId = (await RbacApi.JsonAsync(created)).GetProperty("id").GetGuid();
+
+        // Creating the project bumped the manager's access version; re-mint before adding the member.
+        await ReMintAsync(host, managerClient, manager);
 
         // The viewer is an active local Viewer of the project so the read path can succeed; the write
         // assertions below still prove the global capability (not the local membership) gates writes.
@@ -77,6 +105,9 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
             $"/api/projects/{projectId}/members",
             new { userId = viewer.Id, responsibility = "Viewer" });
         Assert.Equal(HttpStatusCode.Created, addMember.StatusCode);
+
+        // Adding the viewer as a member bumped the viewer's access version; re-mint before the read checks.
+        await ReMintAsync(host, viewerClient, viewer);
 
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync("/api/projects")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync($"/api/projects/{projectId}")).StatusCode);
@@ -102,7 +133,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         foreach (var role in new[] { "Admin", "SuperAdmin" })
         {
             var user = await RbacApi.CreateUserAsync(factory, role);
-            using var client = await TestUsers.CreateClientForUserAsync(host, user);
+            using var client = await MintedClientAsync(host, user);
 
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/projects")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/projects", new { name = "x" })).StatusCode);
@@ -110,13 +141,13 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     }
 
     [Fact]
-    public async Task Role_assignment_and_removal_affect_decisions_without_reissuing_the_token()
+    public async Task Role_assignment_and_removal_invalidate_old_tokens_and_apply_to_fresh_tokens()
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
         var target = await RbacApi.CreateUserAsync(factory);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
-        using var targetClient = await TestUsers.CreateClientForUserAsync(host, target);
+        using var adminClient = await MintedClientAsync(host, admin);
+        using var targetClient = await MintedClientAsync(host, target);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await targetClient.GetAsync("/api/projects")).StatusCode);
 
@@ -125,11 +156,20 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
             content: null);
         Assert.Equal(HttpStatusCode.NoContent, assign.StatusCode);
 
-        // The same token (issued before the assignment) now succeeds because decisions read live state.
+        // Phase 08: assigning a role bumps the target's access version, so the pre-change token is rejected.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.GetAsync("/api/projects")).StatusCode);
+
+        // A fresh login now succeeds because decisions read live state.
+        await ReloginFreshAsync(targetClient, target);
         Assert.Equal(HttpStatusCode.OK, (await targetClient.GetAsync("/api/projects")).StatusCode);
 
         var remove = await adminClient.DeleteAsync($"/api/admin/users/{target.Id}/roles/{RbacApi.RoleId("Employee")}");
         Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+
+        // Removing the role bumps the target's access version again, invalidating the token issued after assignment.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.GetAsync("/api/projects")).StatusCode);
+
+        await ReloginFreshAsync(targetClient, target);
         Assert.Equal(HttpStatusCode.Forbidden, (await targetClient.GetAsync("/api/projects")).StatusCode);
     }
 
@@ -138,7 +178,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
+        using var adminClient = await MintedClientAsync(host, admin);
 
         var assignSelf = await adminClient.PutAsync(
             $"/api/admin/users/{admin.Id}/roles/{RbacApi.RoleId("Viewer")}",
@@ -158,7 +198,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
         var ordinary = await RbacApi.CreateUserAsync(factory);
         var privilegedTarget = await RbacApi.CreateUserAsync(factory, "Admin");
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
+        using var adminClient = await MintedClientAsync(host, admin);
 
         var assignPrivileged = await adminClient.PutAsync(
             $"/api/admin/users/{ordinary.Id}/roles/{RbacApi.RoleId("Admin")}",
@@ -177,7 +217,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
+        using var adminClient = await MintedClientAsync(host, admin);
 
         var adminRole = await adminClient.PutAsync(
             $"/api/admin/roles/{RbacApi.RoleId("Admin")}/permissions/{PermissionCodes.RbacRead}",
@@ -197,20 +237,28 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
         var viewer = await RbacApi.CreateUserAsync(factory, "Viewer");
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
-        using var viewerClient = await TestUsers.CreateClientForUserAsync(host, viewer);
+        using var adminClient = await MintedClientAsync(host, admin);
+        using var viewerClient = await MintedClientAsync(host, viewer);
 
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync("/api/projects")).StatusCode);
 
         var remove = await adminClient.DeleteAsync(
             $"/api/admin/roles/{RbacApi.RoleId("Viewer")}/permissions/{PermissionCodes.ProjectsRead}");
         Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+
+        // Changing a role's permissions bumps every member of that role, so the viewer's token is stale.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await viewerClient.GetAsync("/api/projects")).StatusCode);
+        await ReMintAsync(host, viewerClient, viewer);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.GetAsync("/api/projects")).StatusCode);
 
         var add = await adminClient.PutAsync(
             $"/api/admin/roles/{RbacApi.RoleId("Viewer")}/permissions/{PermissionCodes.ProjectsRead}",
             content: null);
         Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
+
+        // Adding the permission back bumps the viewer's access version again.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await viewerClient.GetAsync("/api/projects")).StatusCode);
+        await ReMintAsync(host, viewerClient, viewer);
         Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync("/api/projects")).StatusCode);
 
         var widen = await adminClient.PutAsync(
@@ -226,7 +274,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var manager = await RbacApi.CreateUserAsync(factory, "ProjectManager");
-        using var client = await TestUsers.CreateClientForUserAsync(host, manager);
+        using var client = await MintedClientAsync(host, manager);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/roles")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/permissions")).StatusCode);
@@ -242,7 +290,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         var admin = await RbacApi.CreateUserAsync(factory, "Admin");
         var otherAdmin = await RbacApi.CreateUserAsync(factory, "Admin");
         var viewer = await RbacApi.CreateUserAsync(factory, "Viewer");
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
+        using var adminClient = await MintedClientAsync(host, admin);
 
         var roles = await adminClient.GetFromJsonAsync<JsonElement>($"/api/admin/users/{viewer.Id}/roles", Json);
         Assert.Contains(
@@ -275,8 +323,8 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
             await db.SaveChangesAsync();
         }
 
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, admin);
-        using var viewerClient = await TestUsers.CreateClientForUserAsync(host, viewer);
+        using var adminClient = await MintedClientAsync(host, admin);
+        using var viewerClient = await MintedClientAsync(host, viewer);
 
         var rolePermissions = await adminClient.GetFromJsonAsync<JsonElement>(
             $"/api/admin/roles/{RbacApi.RoleId("Viewer")}/permissions",
@@ -292,6 +340,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var user = await RbacApi.CreateUserAsync(factory);
+        var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
         var token = JwtTestTokens.CreateWithClaims(
             user.Id,
             new Dictionary<string, object>
@@ -299,7 +348,8 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
                 ["role"] = "SuperAdmin",
                 [CustomClaimTypes.Role] = "SuperAdmin",
                 ["permission"] = PermissionCodes.ProjectsCreate,
-            });
+            },
+            accessVersion);
 
         using var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -314,6 +364,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
     {
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var user = await RbacApi.CreateUserAsync(factory, "Viewer");
+        // Real login is required here: /api/me exposes role claims from the token, which minted tokens omit.
         using var client = await TestUsers.CreateClientForUserAsync(host, user);
 
         var me = await client.GetFromJsonAsync<JsonElement>("/api/me", Json);

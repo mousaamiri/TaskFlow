@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
@@ -17,9 +18,11 @@ public sealed class ResourceConcurrencyApiTests(TaskFlowApiFactory factory)
     {
         await using var scenario = await ResourceScenario.CreateAsync(factory);
         var project = await scenario.CreateProjectAsync(scenario.ManagerClient, "Concurrency managers");
+        await scenario.RefreshAsync(scenario.Manager);
         var secondManager = await TestUsers.CreateAsync(factory, RbacCatalog.ProjectManager);
         using var secondManagerClient = await TestUsers.CreateClientForUserAsync(factory, secondManager);
         await scenario.AddMemberAsync(scenario.ManagerClient, project, secondManager.Id, RbacCatalog.ProjectManager);
+        await RefreshTokenAsync(secondManagerClient, secondManager.Id);
 
         var managerEtag = await scenario.GetMemberEtagAsync(scenario.ManagerClient, project, scenario.Manager.Id);
         var secondEtag = await scenario.GetMemberEtagAsync(scenario.ManagerClient, project, secondManager.Id);
@@ -56,6 +59,7 @@ public sealed class ResourceConcurrencyApiTests(TaskFlowApiFactory factory)
     {
         await using var scenario = await ResourceScenario.CreateAsync(factory);
         var project = await scenario.CreateProjectAsync(scenario.ManagerClient, "Concurrency deactivate");
+        await scenario.RefreshAsync(scenario.Manager);
         await scenario.AddMemberAsync(scenario.ManagerClient, project, scenario.EmployeeB.Id, RbacCatalog.Employee);
         var task = await scenario.CreateTaskAsync(scenario.ManagerClient, project, "Race task", null);
 
@@ -94,7 +98,9 @@ public sealed class ResourceConcurrencyApiTests(TaskFlowApiFactory factory)
     {
         await using var scenario = await ResourceScenario.CreateAsync(factory);
         var project = await scenario.CreateProjectAsync(scenario.ManagerClient, "Concurrency role");
+        await scenario.RefreshAsync(scenario.Manager);
         await scenario.AddMemberAsync(scenario.ManagerClient, project, scenario.EmployeeA.Id, RbacCatalog.Employee);
+        await scenario.RefreshAsync(scenario.EmployeeA);
         var task = await scenario.CreateTaskAsync(scenario.ManagerClient, project, "Employee task", scenario.EmployeeA.Id);
 
         var taskEtag = await scenario.GetTaskEtagAsync(scenario.EmployeeAClient, project, task);
@@ -160,5 +166,12 @@ public sealed class ResourceConcurrencyApiTests(TaskFlowApiFactory factory)
             member.ProjectId == projectId
             && member.IsActive
             && member.Responsibility == ProjectResponsibility.ProjectManager);
+    }
+
+    private async Task RefreshTokenAsync(HttpClient client, Guid userId)
+    {
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, userId);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(userId, accessVersion));
     }
 }

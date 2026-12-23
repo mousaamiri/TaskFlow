@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TaskFlow.API.Common;
 
 namespace TaskFlow.API.Middleware;
@@ -34,7 +35,9 @@ internal sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<
                 "An unexpected error occurred.",
                 context);
 
-            await context.Response.WriteAsJsonAsync(problem, context.RequestAborted);
+            await context.Response.WriteAsync(
+                JsonSerializer.Serialize(problem, JsonSerializerOptions.Web),
+                context.RequestAborted);
         }
     }
 }

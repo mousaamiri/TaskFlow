@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Infrastructure.Identity;
@@ -14,7 +15,8 @@ namespace TaskFlow.Infrastructure.Rbac;
 /// </summary>
 internal sealed class RbacBootstrap(
     TaskFlowDbContext db,
-    UserManager<ApplicationUser> users) : IRbacBootstrap
+    UserManager<ApplicationUser> users,
+    IAccessVersionService accessVersions) : IRbacBootstrap
 {
     public async Task<Result> BootstrapSuperAdminAsync(string? email, CancellationToken cancellationToken)
     {
@@ -59,6 +61,7 @@ internal sealed class RbacBootstrap(
             return Error.Conflict("bootstrap.failed", "The SuperAdmin role could not be assigned.");
         }
 
+        await accessVersions.IncrementAsync(user.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }

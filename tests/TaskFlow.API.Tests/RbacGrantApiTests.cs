@@ -1,11 +1,14 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Rbac;
+using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests;
@@ -14,6 +17,21 @@ namespace TaskFlow.API.Tests;
 public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
 {
     private static readonly JsonSerializerOptions Json = RbacApi.Json;
+
+    private static async Task<HttpClient> MintedClientAsync(
+        WebApplicationFactory<Program> host,
+        ApplicationUser user) =>
+        await TestUsers.CreateMintedClientAsync(host, user);
+
+    private static async Task ReMintAsync(
+        WebApplicationFactory<Program> host,
+        HttpClient client,
+        ApplicationUser user)
+    {
+        var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+    }
 
     [Fact]
     public async Task Time_limited_grant_authorizes_until_expiry_without_reissuing_the_token()
@@ -27,8 +45,8 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         var target = await RbacApi.CreateUserAsync(factory);
         assurance.VerifiedUsers.Add(superAdmin.Id);
 
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
-        using var targetClient = await TestUsers.CreateClientForUserAsync(host, target);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
+        using var targetClient = await MintedClientAsync(host, target);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Before" })).StatusCode);
 
@@ -40,11 +58,19 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         });
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
 
-        // Same token, issued before the grant, now succeeds.
+        // Phase 08: creating a grant bumps the target's access version, so the pre-grant token is rejected.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Stale" })).StatusCode);
+        await ReMintAsync(host, targetClient, target);
+
+        // With a fresh token the grant is effective; the project creation itself bumps the creator again.
         Assert.Equal(HttpStatusCode.Created, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "During" })).StatusCode);
+        await ReMintAsync(host, targetClient, target);
 
         // Advance the RBAC clock past expiry; the JWT itself is still valid (validated against wall clock).
         clock.Advance(TimeSpan.FromHours(2));
+
+        // Expiry must NOT bump the access version: the token stays authentication-valid while the permission lapses.
+        Assert.Equal(HttpStatusCode.OK, (await targetClient.GetAsync("/api/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "After" })).StatusCode);
     }
 
@@ -58,7 +84,7 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
 
         var superAdmin = await RbacApi.CreateUserAsync(factory, "SuperAdmin");
         var target = await RbacApi.CreateUserAsync(factory);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
 
         var response = await adminClient.PostAsJsonAsync($"/api/admin/users/{target.Id}/grants", new
         {
@@ -82,7 +108,7 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         var superAdmin = await RbacApi.CreateUserAsync(factory, "SuperAdmin");
         var target = await RbacApi.CreateUserAsync(factory);
         assurance.VerifiedUsers.Add(superAdmin.Id);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
 
         var now = clock.GetUtcNow();
 
@@ -139,7 +165,7 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         var superAdmin = await RbacApi.CreateUserAsync(factory, "SuperAdmin");
         var target = await RbacApi.CreateUserAsync(factory);
         assurance.VerifiedUsers.Add(superAdmin.Id);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
 
         object Body(string code) => new
         {
@@ -175,8 +201,8 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         var target = await RbacApi.CreateUserAsync(factory);
         var otherTarget = await RbacApi.CreateUserAsync(factory);
         assurance.VerifiedUsers.Add(superAdmin.Id);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
-        using var targetClient = await TestUsers.CreateClientForUserAsync(host, target);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
+        using var targetClient = await MintedClientAsync(host, target);
 
         var create = await adminClient.PostAsJsonAsync($"/api/admin/users/{target.Id}/grants", new
         {
@@ -187,10 +213,20 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var grantId = (await RbacApi.JsonAsync(create)).GetProperty("id").GetGuid();
 
+        // Grant creation bumped the target's access version, so the original token is stale.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Stale" })).StatusCode);
+        await ReMintAsync(host, targetClient, target);
+
         Assert.Equal(HttpStatusCode.Created, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Before revoke" })).StatusCode);
+        // Creating that project bumped the creator again; re-mint so the revocation checks are not masked.
+        await ReMintAsync(host, targetClient, target);
 
         var revoke = await adminClient.DeleteAsync($"/api/admin/users/{target.Id}/grants/{grantId}");
         Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+
+        // Revocation bumps the target's access version; the token minted before revocation is stale.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Stale after revoke" })).StatusCode);
+        await ReMintAsync(host, targetClient, target);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "After revoke" })).StatusCode);
 
@@ -219,8 +255,8 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
         var superAdmin = await RbacApi.CreateUserAsync(factory, "SuperAdmin");
         var target = await RbacApi.CreateUserAsync(factory);
         assurance.VerifiedUsers.Add(superAdmin.Id);
-        using var adminClient = await TestUsers.CreateClientForUserAsync(host, superAdmin);
-        using var targetClient = await TestUsers.CreateClientForUserAsync(host, target);
+        using var adminClient = await MintedClientAsync(host, superAdmin);
+        using var targetClient = await MintedClientAsync(host, target);
 
         var first = await adminClient.PostAsJsonAsync($"/api/admin/users/{target.Id}/grants", new
         {
@@ -239,6 +275,10 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
             expiresAtUtc = clock.GetUtcNow().AddHours(1),
         });
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+
+        // Both grant creations bumped the target's access version; the original token is stale.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Stale" })).StatusCode);
+        await ReMintAsync(host, targetClient, target);
 
         Assert.Equal(HttpStatusCode.Created, (await targetClient.PostAsJsonAsync("/api/projects", new { name = "Renewed" })).StatusCode);
 
@@ -271,7 +311,7 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
             await db.SaveChangesAsync();
         }
 
-        using var client = await TestUsers.CreateClientForUserAsync(host, user);
+        using var client = await MintedClientAsync(host, user);
         Assert.Empty(await RbacApi.CurrentPermissionsAsync(client));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/roles")).StatusCode);
     }
@@ -294,7 +334,7 @@ public sealed class RbacGrantApiTests(TaskFlowApiFactory factory)
 
         try
         {
-            using var client = await TestUsers.CreateClientForUserAsync(host, viewer);
+            using var client = await MintedClientAsync(host, viewer);
             var permissions = await RbacApi.CurrentPermissionsAsync(client);
             Assert.DoesNotContain("Made.Up", permissions);
             Assert.Contains(PermissionCodes.ProjectsRead, permissions);

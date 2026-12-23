@@ -1,5 +1,6 @@
 using MapsterMapper;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using TaskFlow.API.Common;
@@ -11,6 +12,7 @@ namespace TaskFlow.API.Controllers;
 
 [ApiController]
 [Route("api/auth")]
+[AllowAnonymous]
 [EnableRateLimiting("auth")]
 [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests, "application/problem+json")]
 public sealed class AuthController(ISender sender, IMapper mapper) : ControllerBase
