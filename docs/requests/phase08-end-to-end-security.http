@@ -1,0 +1,187 @@
+@baseUrl = http://localhost:5025
+
+# Fill these with your own demo values. Never commit real tokens, passwords or secrets.
+@adminEmail = admin@example.com
+@adminPassword = <admin-password>
+@userEmail = user@example.com
+@userPassword = <user-password>
+
+# Keep the old and new tokens in separate variables so you can compare them.
+@jwtA = <paste-user-access-token-before-change>
+@jwtB = <paste-user-access-token-after-re-login>
+@adminToken = <paste-admin-access-token>
+@managerToken = <paste-project-manager-access-token>
+
+@affectedUserId = <target-user-guid>
+@projectId = <project-guid>
+@taskId = <task-guid>
+@roleId = <role-guid-e-g-Viewer-00000006-0000-0000-0000-000000000000>
+@permissionCode = Projects.Read
+@etag = <paste-etag-from-get-member-or-task>
+
+# Phase 08 — Access versioning, JWT freshness and end-to-end authorization demo.
+# Sanitized: no real tokens, passwords or secrets.
+#
+# Prerequisites:
+# 1. API runs in Development with a valid RS256 signing key and a migrated database
+#    (migration AddUserAccessVersion applied).
+# 2. A SuperAdmin was bootstrapped once via CLI; admin holds Admin/SuperAdmin as needed.
+# 3. A confirmed normal user exists with the Employee role and does NOT already hold the role
+#    in {{roleId}} (e.g. Viewer); assigning an already-held role returns 409 role.already_assigned.
+# 4. The normal user is an active member of {{projectId}} (so step 4 returns 200 and step 17 can
+#    deactivate that membership). A ProjectManager who manages {{projectId}} provides @managerToken.
+# 5. In Swagger UI paste the raw access token (no "Bearer " prefix); in this file use
+#    "Authorization: Bearer {{token}}".
+#
+# Read-only SQL inspection (never select PasswordHash, SecurityStamp, ConcurrencyStamp, tokens or keys):
+#   SELECT Id, Email, IsActive, EmailConfirmed, AccessVersion FROM AspNetUsers ORDER BY Email;
+#   SELECT UserId, RoleId FROM AspNetUserRoles;
+#   SELECT RoleId, PermissionId FROM RolePermissions;
+#   SELECT Id, UserId, PermissionId, RevokedAtUtc, ExpiresAtUtc FROM UserPermissions;
+
+### 1) Login as the normal user (200, body { accessToken, tokenType, expiresAtUtc })
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 2) Inspect the JWT payload (copy accessToken into jwtA). It must contain a single canonical
+###    "access_version" claim (e.g. "1") alongside sub, jti, iss, aud, exp, iat, nbf and role.
+###    Decode it LOCALLY — never paste a real token into an external website (e.g. jwt.io).
+###    Local PowerShell snippet (no third-party service):
+###      $parts = $env:JWT.Split('.'); $p = $parts[1].Replace('-','+').Replace('_','/');
+###      $p = $p.PadRight($p.Length + (4 - $p.Length % 4) % 4, '=');
+###      [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p)) | ConvertFrom-Json | ConvertTo-Json -Depth 5
+
+### 3) Valid protected request with the current token (200)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtA}}
+
+### 4) Allowed project read with the current token (200; requires Projects.Read + membership)
+GET {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{jwtA}}
+
+### 5) Login as admin (200; copy accessToken into adminToken)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+### 6) Change the user's role (204). This bumps the target's AccessVersion atomically.
+###    Use a role the user does NOT already hold (e.g. Viewer), otherwise 409 role.already_assigned.
+PUT {{baseUrl}}/api/admin/users/{{affectedUserId}}/roles/{{roleId}}
+Authorization: Bearer {{adminToken}}
+
+### 7) Reuse the OLD token jwtA -> 401 auth.unauthorized + WWW-Authenticate: Bearer
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtA}}
+
+### 8) Login again -> new token jwtB with the new access_version (200)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 9) Fresh token works (200)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtB}}
+
+### 10) Effective permission is evaluated live: an operation without the required permission -> 403
+POST {{baseUrl}}/api/projects
+Authorization: Bearer {{jwtB}}
+Content-Type: application/json
+
+{
+  "name": "Should be forbidden without Projects.Create",
+  "description": null
+}
+
+### 11) Remove a permission from a role (204). Every member of that role is invalidated.
+###     The route segment is a permission CODE (e.g. Projects.Read), NOT a GUID. Seeded roles already
+###     map every permission in their ceiling, so removal is the runnable way to change the mapping;
+###     a PUT of an already-mapped code returns 409 role_permission.already_exists.
+DELETE {{baseUrl}}/api/admin/roles/{{roleId}}/permissions/{{permissionCode}}
+Authorization: Bearer {{adminToken}}
+
+### 12) The previously current token jwtB is now stale -> 401
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtB}}
+
+### 13) Login again -> jwtB refreshed with the new access_version (200)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 14) Direct grants require a verified step-up assurance. In Development the production DI registers
+###     DenyAllPrivilegedAssurance, so this request returns 403 privileged.step_up_required. The grant
+###     create/revoke/expiry behavior is covered by RbacGrantApiTests (which supplies a test assurance).
+###     Kept here for completeness; expect 403 unless step-up is configured. Replace expiresAtUtc with a
+###     future UTC timestamp.
+POST {{baseUrl}}/api/admin/users/{{affectedUserId}}/grants
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "permissionCode": "Projects.Create",
+  "reason": "Phase 08 demo grant",
+  "expiresAtUtc": "2030-01-01T00:00:00Z"
+}
+
+### 15) Old token after grant -> 401, but ONLY if the grant was actually created (i.e. step 14 returned 201
+###     with a test step-up assurance). In Development step 14 returns 403 and no version bump happens.
+
+### 16) Revoke a grant (204; also requires step-up -> 403 in Development). This bumps the target's
+###     AccessVersion again.
+DELETE {{baseUrl}}/api/admin/users/{{affectedUserId}}/grants/<grant-guid>
+Authorization: Bearer {{adminToken}}
+
+### 17) Membership change: deactivate the user's project membership (204; requires If-Match ETag).
+###     Use the ETag from GET /api/projects/{{projectId}}/members?pageSize=100 and a ProjectManager token
+###     that manages {{projectId}} (admin has no project-membership bypass and would get 404/403).
+DELETE {{baseUrl}}/api/projects/{{projectId}}/members/{{affectedUserId}}
+Authorization: Bearer {{managerToken}}
+If-Match: {{etag}}
+
+### 18) The user's current token becomes stale -> 401
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtB}}
+
+### 19) Login again -> fresh token; authentication succeeds (200) but local visibility is gone (404)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 20) Fresh token: /api/me -> 200, project -> 404 (inactive membership)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{jwtB}}
+
+###
+GET {{baseUrl}}/api/projects/{{projectId}}
+Authorization: Bearer {{jwtB}}
+
+### 21) Public login still works even with a stale Bearer header present (200)
+POST {{baseUrl}}/api/auth/login
+Authorization: Bearer {{jwtA}}
+Content-Type: application/json
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
