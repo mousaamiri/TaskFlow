@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Projects;
 using TaskFlow.Domain.Rbac;
+using TaskFlow.Domain.Sessions;
 using TaskFlow.Domain.Tasks;
 using TaskFlow.Domain.Users;
 using TaskFlow.Infrastructure.Identity;
@@ -23,6 +24,10 @@ public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> option
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
 
     public DbSet<UserPermission> UserPermissions => Set<UserPermission>();
+
+    public DbSet<RefreshSession> RefreshSessions => Set<RefreshSession>();
+
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
