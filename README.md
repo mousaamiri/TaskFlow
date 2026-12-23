@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۹: چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md)
+
 [فاز ۸: جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md)
 
 [فاز ۷: Policy پویا و مجوز مبتنی بر منبع (عضویت پروژه و مالکیت کار)](docs/phase07-deliverables.fa.md)
@@ -174,6 +176,50 @@ snapshot consistency (reload کاربر، بررسی رمز و نسخه از ی�
 > **سازگاری:** توکن‌های صادرشده پیش از استقرار فاز ۸ (فاقد `access_version`) با `401` رد می‌شوند و نیازمند
 > ورود مجدد هستند. `refresh token`، logout، session و TOTP همچنان خارج از دامنه‌اند.
 
+## فاز ۹ — چرخش Refresh Token و مدیریت نشست
+
+فاز ۹ نشست بلندمدت را با **خانوادهٔ نشست**، **Refresh Token چرخشی یک‌بارمصرف** و **تشخیص reuse** اضافه
+می‌کند. دو جدول `RefreshSessions` (خانواده) و `RefreshTokens` (اعضای خانواده) با Migration
+`20261223053737_AddRefreshTokens` ساخته می‌شوند؛ FKهای مرکب مالکیت و زنجیرهٔ جانشین (`ReplacedById`) و
+قیدهای CHECK در سطح دیتابیس یکپارچگی را تضمین می‌کنند. JWT اکنون claim `sid` (شناسهٔ canonical نشست) را
+حمل می‌کند و `AccessStateValidationMiddleware` علاوه بر `access_version` و وضعیت حساب، اعتبار نشست را
+نیز بررسی می‌کند. `SessionService` چرخش را در تراکنش خودش و با قفل کاربر و خانواده انجام می‌دهد؛ استفادهٔ
+دوباره از توکن مصرف‌شده کل خانواده را پیش از بازگشت `401` باطل می‌کند. endpointهای `POST /api/auth/login`،
+`POST /api/auth/refresh`، `POST /api/auth/logout`، `POST /api/auth/logout-all` و `GET /api/auth/csrf` اضافه
+شدند. Refresh فقط در cookie امن (`HttpOnly`، `Secure` اجباری، `SameSite=Lax` پیش‌فرض، `Path=/api/auth`)
+تحویل می‌شود و عملیات cookie‌محور با هدر `X-CSRF-TOKEN` محافظت می‌شوند. جزئیات، ماتریس ابطال، نمودارها و
+پرسش‌های مربی در [تحویلی‌های فاز ۹](docs/phase09-deliverables.fa.md) و
+[تصمیم ۰۰۱۳](docs/adr/0013-refresh-token-rotation-and-sessions.md) آمده است.
+
+> **سازگاری:** توکن‌های صادرشده پیش از استقرار فاز ۹ (فاقد `sid`) با `401` رد می‌شوند و نیازمند ورود مجدد
+> هستند. TOTP/MFA و endpoint مدیریتی غیرفعال‌سازی حساب همچنان خارج از دامنه‌اند.
+
+### پیش‌نیازها و نسخه‌ها (فاز ۹)
+
+- همان پیش‌نیازهای solution: SDK `10.0.405` (باند `10.0.4xx`)، `net10.0`/C# 14، SQL Server 2022 یا
+  LocalDB، ابزار محلی `dotnet-ef` نسخهٔ `10.0.16`، و دسترسی NuGet.
+- فاز ۹ بستهٔ NuGet جدیدی اضافه نکرده است؛ بسته‌های موجود (MediatR `12.5.0`، FluentValidation `12.2.0`،
+  `Microsoft.AspNetCore.Authentication.JwtBearer` `10.0.16`، Mapster `10.0.16`) دست‌نخورده‌اند.
+- کلیدهای غیرحساس پیکربندی (بدون مقدار حساس): `Refresh:FamilyAbsoluteLifetimeDays` (پیش‌فرض `14`، بازهٔ
+  `1..30`)، `RefreshCookie:Name` (`__Secure-tf_refresh`)، `RefreshCookie:Path` (`/api/auth`)،
+  `RefreshCookie:SameSite` (`Lax`)، `RefreshCookie:Secure` (`true`) و `Cors:AllowedOrigins` (فهرست
+  originهای صریح `https`، پیش‌فرض خالی). همهٔ آن‌ها در `appsettings.json` و `.env.example` آمده‌اند؛
+  `RefreshCookie:Secure=false` یا `Cors:AllowedOrigins` نامعتبر در startup رد می‌شود.
+
+### restore، migration، اجرا و آزمون (فاز ۹)
+
+```powershell
+dotnet restore TaskFlow.sln
+dotnet build TaskFlow.sln -c Release --no-restore
+dotnet ef database update --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API --configuration Release --no-build
+dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile http
+dotnet test TaskFlow.sln -c Release --no-build
+```
+
+Migration تازه `20261223053737_AddRefreshTokens` است؛ ارتقا از `v0.8.0` داده‌های موجود را حفظ می‌کند و
+کاربران فعلی فقط باید دوباره وارد شوند. `Down` جدول‌های `RefreshTokens`/`RefreshSessions` را حذف می‌کند و
+نشست‌های تازه را از بین می‌برد. نتیجهٔ دقیق آزمون‌ها و دروازه‌های کیفیت در گزارش نهایی فاز ۹ ثبت می‌شود.
+
 ## نگاشت اشیاء با Mapster (فاز ۷)
 
 نگاشت‌های دستی تکراری (`From` روی Responseها، ساخت دستی `PagedResult<...>` و Commandها) با **Mapster**
@@ -324,6 +370,26 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 نمونهٔ کامل درخواست‌ها در
 [docs/requests/phase08-end-to-end-security.http](docs/requests/phase08-end-to-end-security.http) است.
 
+## دموی چرخش Refresh Token و مدیریت نشست (فاز ۹)
+
+1. پیش‌نیاز: API در Development با کلید امضای RS256 معتبر و دیتابیس مهاجرت‌شده اجرا شود؛ یک کاربر
+   تأییدشدهٔ عادی موجود باشد. چون cookie با `Secure` صادر می‌شود، در مرورگر باید روی HTTPS باشد؛ در
+   REST client محلی کوکی را دستی در هدر `Cookie` بفرستید و `Secure` را غیرفعال نکنید.
+2. `GET /api/auth/csrf` → مقدار `csrfToken` را در متغیر `csrfToken` بگذارید (cookie `__Secure-tf_csrf` نیز ست
+   می‌شود).
+3. `POST /api/auth/login` با هدر `X-CSRF-TOKEN: {{csrfToken}}` → `200` با `accessToken` و
+   `Set-Cookie: __Secure-tf_refresh=...`؛ در payload JWT، claim `sid` را ببینید.
+4. `GET /api/me` با `Authorization: Bearer {{accessToken}}` → `200`.
+5. `POST /api/auth/refresh` با cookie refresh + هدر `X-CSRF-TOKEN` → `200` با `accessToken` تازه و cookie
+   جایگزین؛ `sid` و `access_version` ثابت می‌مانند.
+6. **reuse:** همان cookie قدیمی را دوباره به `POST /api/auth/refresh` بفرستید → `401 auth.unauthorized` و
+   ابطال کل خانواده؛ سپس cookie جدید هم `401` می‌گیرد.
+7. `POST /api/auth/logout` → `204` و حذف cookie؛ `POST /api/auth/logout-all` با Bearer → `204` و ابطال
+   همهٔ نشست‌ها + افزایش `AccessVersion`.
+
+نمونهٔ کامل درخواست‌ها در
+[docs/requests/phase09-refresh-token-rotation.http](docs/requests/phase09-refresh-token-rotation.http) است.
+
 ## دموی CRUD و قرارداد عمومی
 
 1. `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` پاسخ `201`، شناسهٔ پروژه و هدر `Location` می‌دهد. نام پس از trim باید ۱ تا ۱۵۰ نویسه باشد. توضیح اختیاری و حداکثر ۲۰۰۰ نویسه است.
@@ -370,8 +436,15 @@ dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
 مجموع تست‌های پروژه پس از فاز ۸: **۶۴۵** (Domain 96، Application 312، API 237). برای جزئیات به
 [تحویلی‌های فاز ۸](docs/phase08-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۹ شامل مدل نشست/توکن در Domain (`RefreshSessionTests`، `RefreshTokenTests`)، شکل `sid` در
+Application (`SessionIdClaimValidatorTests`) و آزمون‌های API/سرتاسری (از جمله `RefreshOptionsValidatorTests`، چرخش،
+reuse، رقابت دو refresh، logout/logout-all، CSRF، ویژگی‌های cookie و CORS)
+هستند. نتیجهٔ دقیق و تعداد تست‌های فاز ۹ در گزارش نهایی ثبت می‌شود؛ برای جزئیات به
+[تحویلی‌های فاز ۹](docs/phase09-deliverables.fa.md) مراجعه کنید.
+
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۰۹ — چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳ — چرخش Refresh Token، خانوادهٔ نشست و مدیریت نشست](docs/adr/0013-refresh-token-rotation-and-sessions.md)
 - [تحویلی‌های فاز ۰۸ — جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md) و [تصمیم ۰۰۱۲ — نسخه‌بندی دسترسی و اعتبارسنجی فوری تازگی JWT](docs/adr/0012-access-versioning-and-jwt-freshness.md)
 - [تصمیم ۰۰۱۱ — پذیرش Mapster برای نگاشت صریح اشیاء](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md)
 - [تحویلی‌های فاز ۰۷ — Policy پویا و مجوز مبتنی بر منبع](docs/phase07-deliverables.fa.md) و [تصمیم ۰۰۱۰ — Policy پویا و مجوز مبتنی بر منبع](docs/adr/0010-resource-authorization-and-dynamic-policies.md)

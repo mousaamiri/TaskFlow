@@ -98,12 +98,34 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
 
         var loginPost = paths.GetProperty("/api/auth/login").GetProperty("post");
         Assert.True(loginPost.GetProperty("responses").TryGetProperty("200", out _));
+        AssertProblemDetailsResponse(loginPost, "400");
         Assert.True(loginPost.GetProperty("responses").TryGetProperty("401", out _));
         AssertProblemDetailsResponse(loginPost, "401");
         AssertProblemDetailsResponse(loginPost, "429");
         Assert.False(
             loginPost.TryGetProperty("security", out var loginSecurity)
             && loginSecurity.GetArrayLength() > 0);
+        Assert.Single(FindHeaderParameters(loginPost, "X-CSRF-TOKEN"));
+
+        var refreshPost = paths.GetProperty("/api/auth/refresh").GetProperty("post");
+        Assert.Contains(
+            refreshPost.GetProperty("security").EnumerateArray(),
+            requirement => requirement.TryGetProperty("RefreshCookie", out _));
+        AssertProblemDetailsResponse(refreshPost, "400");
+        Assert.Single(FindHeaderParameters(refreshPost, "X-CSRF-TOKEN"));
+
+        var logoutPost = paths.GetProperty("/api/auth/logout").GetProperty("post");
+        Assert.False(
+            logoutPost.TryGetProperty("security", out var logoutSecurity)
+            && logoutSecurity.GetArrayLength() > 0);
+        AssertProblemDetailsResponse(logoutPost, "400");
+        Assert.Single(FindHeaderParameters(logoutPost, "X-CSRF-TOKEN"));
+
+        var csrfGet = paths.GetProperty("/api/auth/csrf").GetProperty("get");
+        Assert.False(
+            csrfGet.TryGetProperty("security", out var csrfSecurity)
+            && csrfSecurity.GetArrayLength() > 0);
+        Assert.Empty(FindHeaderParameters(csrfGet, "X-CSRF-TOKEN"));
 
         var projectsGet = paths.GetProperty("/api/projects").GetProperty("get");
         Assert.Contains(

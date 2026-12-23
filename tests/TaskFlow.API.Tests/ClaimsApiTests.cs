@@ -45,9 +45,16 @@ public sealed class ClaimsApiTests(TaskFlowApiFactory factory)
 
     private static async Task<string> LoginAsync(HttpClient client, ApplicationUser user)
     {
-        using var response = await client.PostAsJsonAsync(
-            "/api/auth/login",
-            new { email = user.Email, password = Password });
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+        Assert.NotNull(csrf);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new { email = user.Email, password = Password }),
+        };
+        request.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+        using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var token = await response.Content.ReadFromJsonAsync<LoginResponse>();
         Assert.NotNull(token);

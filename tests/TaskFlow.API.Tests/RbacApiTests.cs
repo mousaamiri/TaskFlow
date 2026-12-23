@@ -30,8 +30,9 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         ApplicationUser user)
     {
         var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(host, user.Id, accessVersion);
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
     }
 
     private static async Task ReloginFreshAsync(HttpClient client, ApplicationUser user)
@@ -341,6 +342,7 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
         using var host = RbacTestHost.Create(factory, new TestPrivilegedAssurance());
         var user = await RbacApi.CreateUserAsync(factory);
         var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(host, user.Id, accessVersion);
         var token = JwtTestTokens.CreateWithClaims(
             user.Id,
             new Dictionary<string, object>
@@ -349,7 +351,8 @@ public sealed class RbacApiTests(TaskFlowApiFactory factory)
                 [CustomClaimTypes.Role] = "SuperAdmin",
                 ["permission"] = PermissionCodes.ProjectsCreate,
             },
-            accessVersion);
+            accessVersion,
+            sessionId);
 
         using var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Contracts;
+using TaskFlow.Domain.Sessions;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
 
@@ -45,13 +46,42 @@ internal static class TestUsers
 
     public static async Task<string> LoginAsync(HttpClient client, ApplicationUser user)
     {
-        using var response = await client.PostAsJsonAsync(
-            "/api/auth/login",
-            new { email = user.Email, password = Password });
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+        Assert.NotNull(csrf);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new { email = user.Email, password = Password }),
+        };
+        request.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+        using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var token = await response.Content.ReadFromJsonAsync<LoginResponse>();
         Assert.NotNull(token);
         return token.AccessToken;
+    }
+
+    /// <summary>
+    /// Inserts a live session family for the user so a minted access token carrying its <c>sid</c> passes the
+    /// session-freshness middleware without spending the shared login rate-limit budget.
+    /// </summary>
+    public static async Task<Guid> CreateSessionAsync(
+        WebApplicationFactory<Program> factory,
+        Guid userId,
+        long? accessVersion = null)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+        var version = accessVersion ?? await db.Users.AsNoTracking()
+            .Where(user => user.Id == userId)
+            .Select(user => user.AccessVersion)
+            .SingleAsync();
+        var now = DateTimeOffset.UtcNow;
+        var session = RefreshSession.Create(Guid.NewGuid(), userId, version, now, now.AddDays(14));
+        db.RefreshSessions.Add(session);
+        await db.SaveChangesAsync();
+        return session.Id;
     }
 
     public static async Task<long> GetAccessVersionAsync(
@@ -83,9 +113,10 @@ internal static class TestUsers
         ApplicationUser user)
     {
         var accessVersion = await GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await CreateSessionAsync(factory, user.Id, accessVersion);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
         return client;
     }
 

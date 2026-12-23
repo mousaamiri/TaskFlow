@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using TaskFlow.API.Contracts;
 using TaskFlow.API.Tests.Infrastructure;
 
 namespace TaskFlow.API.Tests;
@@ -26,15 +27,31 @@ public sealed class RateLimitApiTests(JwtApiFactory factory) : IClassFixture<Jwt
     public async Task Auth_endpoint_returns_429_problem_when_rate_limit_is_exceeded()
     {
         using var client = factory.CreateClient();
-        for (var i = 0; i < 30; i++)
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+        Assert.NotNull(csrf);
+
+        // The CSRF GET consumed one of the 30 permits for this IP partition, so 29 more requests pass validation
+        // (400 from the empty login body) and the next one is rejected by the limiter.
+        for (var i = 0; i < 29; i++)
         {
-            using var content = JsonContent.Create(new { });
-            using var response = await client.PostAsync("/api/auth/login", content);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+            {
+                Content = JsonContent.Create(new { }),
+            };
+            request.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+            using var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         }
 
-        using var limitedContent = JsonContent.Create(new { });
-        using var limited = await client.PostAsync("/api/auth/login", limitedContent);
+        using var limitedRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new { }),
+        };
+        limitedRequest.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+        using var limited = await client.SendAsync(limitedRequest);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         Assert.Equal("application/problem+json", limited.Content.Headers.ContentType?.MediaType);

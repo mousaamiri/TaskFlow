@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Antiforgery;
 using TaskFlow.API.Common;
 
 namespace TaskFlow.API.Middleware;
@@ -15,6 +16,25 @@ internal sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
             // Client went away; nothing useful can be sent.
+        }
+        catch (AntiforgeryValidationException)
+        {
+            if (context.Response.HasStarted)
+            {
+                throw;
+            }
+
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.ContentType = ApiProblem.ContentType;
+            var problem = ApiProblem.Create(
+                StatusCodes.Status400BadRequest,
+                "auth.csrf_invalid",
+                "The anti-forgery token is missing or invalid.",
+                context);
+            await context.Response.WriteAsync(
+                JsonSerializer.Serialize(problem, JsonSerializerOptions.Web),
+                context.RequestAborted);
         }
         catch (Exception ex)
         {

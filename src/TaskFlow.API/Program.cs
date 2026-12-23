@@ -12,7 +12,7 @@ using TaskFlow.Infrastructure.Persistence;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
-    .AddApi()
+    .AddApi(builder.Configuration)
     .AddApplication()
     .AddInfrastructure(builder.Configuration);
 
@@ -79,6 +79,8 @@ if (bootstrapIndex >= 0)
 
 app.UseHttpsRedirection();
 app.UseRouting();
+app.UseCors("Spa");
+app.UseMiddleware<AnonymousEndpointAuthenticationMiddleware>();
 app.UseAuthentication();
 app.UseMiddleware<AuthenticationProblemMiddleware>();
 app.UseMiddleware<AccessStateValidationMiddleware>();

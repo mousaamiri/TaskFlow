@@ -421,9 +421,16 @@ public sealed class AccessVersionConcurrencyApiTests(TaskFlowApiFactory factory)
             }));
         using var client = host.CreateClient();
 
-        using var response = await client.PostAsJsonAsync(
-            "/api/auth/login",
-            new { email = user.Email, password = TestUsers.Password });
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<TaskFlow.API.Contracts.CsrfTokenResponse>();
+        Assert.NotNull(csrf);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new { email = user.Email, password = TestUsers.Password }),
+        };
+        request.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+        using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
@@ -487,6 +494,16 @@ public sealed class AccessVersionConcurrencyApiTests(TaskFlowApiFactory factory)
         public async Task<UserAccessState?> GetAsync(Guid userId, CancellationToken cancellationToken)
         {
             var state = await inner.GetAsync(userId, cancellationToken);
+            await gate.WaitIfArmedAsync(cancellationToken);
+            return state;
+        }
+
+        public async Task<UserSessionAccessState?> GetWithSessionAsync(
+            Guid userId,
+            Guid sessionId,
+            CancellationToken cancellationToken)
+        {
+            var state = await inner.GetWithSessionAsync(userId, sessionId, cancellationToken);
             await gate.WaitIfArmedAsync(cancellationToken);
             return state;
         }

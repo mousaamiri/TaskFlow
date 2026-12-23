@@ -210,6 +210,18 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 5. **Refresh:** مقدار تصادفی رمزنگاری‌شده حداقل ۳۲ بایت، ذخیرهٔ فقط digest، انقضای مطلق خانواده مثلاً ۱۴ روز. در تراکنش اتمیک فقط یک درخواست می‌تواند توکن فعال را مصرف و جانشین ثبت کند. استفادهٔ دوباره از توکن مصرف‌شده: ابطال خانواده، ثبت رویداد و الزام ورود مجدد. ابطال باید پیش از بازگشت خطا commit شود. کلاینت refresh همزمان را سری کند. logout نشست را باطل کند؛ برای خروج فوری شناسهٔ نشست access نیز بررسی شود. خروج از همهٔ دستگاه‌ها و reset شامل revocation همهٔ خانواده‌ها باشد.
 6. **انتقال:** TLS اجباری؛ برای مرورگر refresh در cookie با HttpOnly، Secure، SameSite متناسب و محدودیت Path؛ کنترل CSRF روی عملیات cookie‌محور، CORS فقط origin مجاز. access با Bearer و بدون ثبت در URL. رمز، token، cookie، کلید، کد 2FA و header حساس در لاگ، trace، تصویر دمو یا فایل نمونه وارد نشوند.
 
+### وضعیت پیاده‌سازی فاز ۹ (نشست، چرخش Refresh و ابطال)
+
+- **مدل داده:** دو جدول `RefreshSessions` (خانوادهٔ نشست؛ `Id` همان `sid`) و `RefreshTokens` (اعضای خانواده با `TokenHash` یکتا، `ConsumedAtUtc`، `RevokedAtUtc` و `ReplacedById`) با Migration `20261223053737_AddRefreshTokens`. FKهای مرکب مالکیت (`SessionId, UserId`) و زنجیرهٔ جانشین (`ReplacedById, SessionId`) و قیدهای CHECK (`ReplacedBy_Consumed`، `ReplacedBy_NotSelf`) یکپارچگی را در سطح دیتابیس تضمین می‌کنند.
+- **`sid` در JWT:** `JwtTokenService` claim `sid` را از `TokenSubject.SessionId` به‌صورت canonical `N` صادر می‌کند؛ در `ReservedClaimTypes` است و بیرون از allowlist. `SessionIdClaimValidator` شکل آن را در `OnTokenValidated` بررسی می‌کند و `AccessStateValidationMiddleware` اعتبار نشست (`SessionUserId == sub`، `RevokedAtUtc == null`، `ExpiresAtUtc > now`، `AccessVersionAtLogin == access_version`) را با projection بدون tracking بررسی می‌کند. JWT فاقد `sid` رد می‌شود و توکن‌های پیش از فاز ۰۹ نیازمند ورود مجدد هستند.
+- **چرخش اتمیک:** `SessionService` تراکنش خود را مدیریت می‌کند و با قفل کاربر و خانواده سریال می‌کند؛ مصرف شرطی (`ConsumedAtUtc IS NULL`) فقط یک برنده می‌دهد، جانشین با همان `ExpiresAtUtc` خانواده ساخته می‌شود و `LastRotatedAtUtc`/`ReplacedById` ثبت می‌شوند. توکن مصرف‌شده در خانوادهٔ فعال → **reuse** → ابطال کل خانواده (`reuse_detected`) پیش از commit و بازگشت `401` عمومی. خطای زیرساخت reuse تلقی نمی‌شود و به `500` می‌رسد.
+- **cookie و CSRF:** refresh فقط در cookie با نام `__Secure-tf_refresh`، `HttpOnly`، `Secure` (اجباری)، `SameSite` قابل‌تنظیم (پیش‌فرض `Lax`)، `Path=/api/auth` و `Expires = انقضای مطلق خانواده` تحویل می‌شود. `login`/`refresh`/`logout` با antiforgery (`X-CSRF-TOKEN` + cookie `__Secure-tf_csrf`) محافظت می‌شوند و خطای آن `400 auth.csrf_invalid` است. CORS با policy `Spa` و originهای صریح `https` از `Cors:AllowedOrigins` (بدون wildcard، اعتبارسنجی در startup). همهٔ پاسخ‌های `/api/auth/*` با `no-store` هستند.
+- **endpointها:** `POST /api/auth/login` (قرارداد پاسخ حفظ شد؛ refresh فقط در cookie)، `POST /api/auth/refresh`، `POST /api/auth/logout` (idempotent، `204`)، `POST /api/auth/logout-all` (Bearer؛ همهٔ خانواده‌ها + افزایش `AccessVersion`، `204`) و `GET /api/auth/csrf`.
+- **ماتریس ابطال:** logout نشست جاری (فقط خانوادهٔ جاری، بدون افزایش نسخه)؛ logout-all (همهٔ خانواده‌ها + افزایش نسخه)؛ password reset و غیرفعال‌سازی حساب (همهٔ خانواده‌ها در همان تراکنش + افزایش نسخه)؛ تغییر نقش/Permission/Grant/عضویت (افزایش نسخهٔ موجود؛ عدم تطابق `AccessVersionAtLogin`)؛ reuse (فقط خانوادهٔ جاری)؛ انقضای نشست؛ انقضای Grant (JWT معتبر، مجوز `403`). فعال‌سازی مجدد حساب نشست قدیمی را زنده نمی‌کند.
+- **تنظیمات:** `Refresh:FamilyAbsoluteLifetimeDays` (پیش‌فرض `14`، بازهٔ `1..30`) و `RefreshCookie:Name/Path/SameSite/Secure` و `Cors:AllowedOrigins`؛ همه غیرحساس و در startup اعتبارسنجی می‌شوند.
+- **محدودیت‌ها:** هیچ job پاک‌سازی پس‌زمینه‌ای اضافه نشد؛ کلاینت باید refresh را single-flight کند؛ پاسخ گم‌شده پس از چرخش موفق، retry بعدی را به reuse و ورود مجدد می‌کشد؛ ابطال در زمان پذیرش درخواست است نه لغو درخواست‌های در حال اجرا.
+- جزئیات، ماتریس، نمودارها و پرسش‌های مربی در [تحویلی‌های فاز ۹](phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳](adr/0013-refresh-token-rotation-and-sessions.md).
+
 ## ۹. برنامهٔ اجرا و پذیرش
 
 هر مرحله باید با نمایش قابلیت، مرور کد، توضیح تصمیم و نمایش حداقل یک شکست کنترل‌شده تمام شود. تست هم‌زمان با توسعه آغاز می‌شود، نه در فاز ۱۱.
@@ -224,10 +236,12 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 | ۰۶ | شش نقش، نگاشت permission، grant موقت، کنترل مدیریت | ارتقای خود یا grant منقضی رد می‌شود |
 | ۰۷ | policy پویا، عضویت و مالکیت، API کار و عضو | دسترسی بین پروژه‌ها و تغییر کار دیگری رد می‌شود |
 | ۰۸ | مسیر کامل ورود تا تصمیم رکورد، تست تغییر نقش | JWT قدیمی پس از لغو دسترسی پذیرفته نمی‌شود |
-| ۰۹ | چرخش نشست، logout، ابطال و تشخیص reuse | مصرف مجدد و رقابت دو refresh |
+| ۰۹ | چرخش نشست، logout، ابطال و تشخیص reuse (پیاده‌سازی‌شده در فاز ۰۹) | مصرف مجدد و رقابت دو refresh |
 | ۱۰ | TOTP، بازیابی، stamp، audit و deactivation | حساب غیرفعال حتی با نشست قبلی رد می‌شود |
 | ۱۱ | ماتریس خودکار نقش × عملیات × رابطهٔ کاربر با رکورد | آزمون عدم نشت فهرست و تغییر نکردن DB در رد دسترسی |
 | ۱۲ | Docker، CI، راهنمای عملیات، rollout و دموی نهایی | پیکربندی ناقص startup را متوقف می‌کند |
+
+**وضعیت فاز ۰۹:** پیاده‌سازی شد — خانوادهٔ نشست، Refresh Token چرخشی یک‌بارمصرف، تشخیص reuse، claim `sid`، cookie امن + CSRF، logout/logout-all و ماتریس ابطال (reset/غیرفعال‌سازی/تغییر دسترسی). شاهد منفی: مصرف مجدد توکن مصرف‌شده و رقابت دو refresh هم‌زمان، هر دو خانواده را باطل می‌کنند. جزئیات در [تحویلی‌های فاز ۹](phase09-deliverables.fa.md).
 
 **تحویل دقیق فاز ۱:** آدرس repository و تاریخچهٔ معنادار، README قابل اجرای clean checkout، نمودار وابستگی و ERD اولیه، تصویر Swagger و مجموعهٔ درخواست‌های پاک‌سازی‌شده، نتیجهٔ تست‌ها و توضیح یک‌صفحه‌ای مسیر درخواست و وابستگی‌ها. اجرای واقعی ایجاد، دریافت، فهرست، ویرایش و حذف روی schema ساخته‌شده با migration ضروری است.
 

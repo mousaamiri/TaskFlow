@@ -17,7 +17,8 @@ public sealed class AccessVersionInfrastructureFailureApiTests(TaskFlowApiFactor
     {
         var user = await TestUsers.CreateAsync(factory);
         var version = await TestUsers.GetAccessVersionAsync(factory, user.Id);
-        var token = JwtTestTokens.CreateValid(user.Id, version);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, version);
+        var token = JwtTestTokens.CreateValid(user.Id, version, sessionId);
         using var host = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
@@ -67,6 +68,12 @@ public sealed class AccessVersionInfrastructureFailureApiTests(TaskFlowApiFactor
     private sealed class ThrowingAccessStateReader : IAccessStateReader
     {
         public Task<UserAccessState?> GetAsync(Guid userId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Simulated database failure.");
+
+        public Task<UserSessionAccessState?> GetWithSessionAsync(
+            Guid userId,
+            Guid sessionId,
+            CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Simulated database failure.");
     }
 }

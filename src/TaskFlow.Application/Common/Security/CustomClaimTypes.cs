@@ -32,4 +32,7 @@ public static class CustomClaimTypes
 
     // Issuer-controlled freshness version introduced in Phase 08; persisted claims may never override it.
     public const string AccessVersion = "access_version";
+
+    // Issuer-controlled session identifier introduced in Phase 09; persisted claims may never override it.
+    public const string SessionId = "sid";
 }
