@@ -20,6 +20,7 @@ public class DeleteProjectCommandHandlerTests
     private readonly Mock<ICurrentUser> _currentUser = new(MockBehavior.Strict);
     private readonly Mock<IUnitOfWork> _unitOfWork = new(MockBehavior.Strict);
     private readonly Mock<IDatabaseLock> _databaseLock = new(MockBehavior.Strict);
+    private readonly Mock<IAccessVersionService> _accessVersions = new(MockBehavior.Strict);
 
     public DeleteProjectCommandHandlerTests()
     {
@@ -40,7 +41,8 @@ public class DeleteProjectCommandHandlerTests
         _resourceAccess.Object,
         _currentUser.Object,
         _unitOfWork.Object,
-        _databaseLock.Object);
+        _databaseLock.Object,
+        _accessVersions.Object);
 
     private void AllowManager(Guid id)
     {
@@ -66,12 +68,18 @@ public class DeleteProjectCommandHandlerTests
             .ReturnsAsync(false);
         _repository.Setup(repository => repository.SetExpectedRowVersion(project, Version));
         _repository.Setup(repository => repository.Remove(project));
+        _accessVersions
+            .Setup(accessVersions => accessVersions.IncrementActiveProjectMembersAsync(id, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
 
         var result = await CreateSut().Handle(new DeleteProjectCommand(id, Version), CancellationToken.None);
 
         Assert.True(result.IsSuccess);
         _repository.Verify(repository => repository.SetExpectedRowVersion(project, Version), Times.Once);
         _repository.Verify(repository => repository.Remove(project), Times.Once);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementActiveProjectMembersAsync(id, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
@@ -92,6 +100,11 @@ public class DeleteProjectCommandHandlerTests
         Assert.Equal(ErrorType.Conflict, result.Error!.Type);
         Assert.Equal("project.has_tasks", result.Error.Code);
         _repository.Verify(repository => repository.Remove(It.IsAny<Project>()), Times.Never);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementActiveProjectMembersAsync(
+                It.IsAny<Guid>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]
@@ -114,6 +127,11 @@ public class DeleteProjectCommandHandlerTests
         Assert.Equal(ErrorType.Forbidden, result.Error!.Type);
         _repository.Verify(repository => repository.Remove(It.IsAny<Project>()), Times.Never);
         _tasks.Verify(tasks => tasks.AnyForProjectAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementActiveProjectMembersAsync(
+                It.IsAny<Guid>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]
@@ -129,6 +147,11 @@ public class DeleteProjectCommandHandlerTests
         Assert.Equal(ErrorType.NotFound, result.Error!.Type);
         Assert.Equal("project.not_found", result.Error.Code);
         _repository.Verify(repository => repository.GetByIdAsync(id, It.IsAny<CancellationToken>()), Times.Once);
+        _accessVersions.Verify(
+            accessVersions => accessVersions.IncrementActiveProjectMembersAsync(
+                It.IsAny<Guid>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Theory]

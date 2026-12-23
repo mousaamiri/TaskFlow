@@ -81,6 +81,7 @@ app.UseHttpsRedirection();
 app.UseRouting();
 app.UseAuthentication();
 app.UseMiddleware<AuthenticationProblemMiddleware>();
+app.UseMiddleware<AccessStateValidationMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
@@ -61,5 +62,32 @@ public sealed class RbacBootstrapTests(TaskFlowApiFactory factory)
 
         Assert.Equal(1, results.Count(result => result.IsSuccess));
         Assert.Equal(1, results.Count(result => !result.IsSuccess));
+    }
+
+    [Fact]
+    public async Task Bootstrap_grants_superadmin_and_invalidates_previous_token()
+    {
+        await RemoveAllSuperAdminsAsync();
+        var user = await TestUsers.CreateAsync(factory);
+        var initialVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        using var client = await TestUsers.CreateMintedClientAsync(factory, user);
+        using (var before = await client.GetAsync("/api/me"))
+        {
+            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        }
+
+        var first = await RunAsync(user.Email);
+        Assert.True(first.IsSuccess);
+
+        Assert.Equal(initialVersion + 1, await TestUsers.GetAccessVersionAsync(factory, user.Id));
+        using (var stale = await client.GetAsync("/api/me"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, stale.StatusCode);
+        }
+
+        var repeat = await RunAsync(user.Email);
+        Assert.False(repeat.IsSuccess);
+        Assert.Equal("bootstrap.already_initialized", repeat.Error!.Code);
+        Assert.Equal(initialVersion + 1, await TestUsers.GetAccessVersionAsync(factory, user.Id));
     }
 }

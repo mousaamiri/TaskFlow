@@ -14,14 +14,16 @@ public sealed class CreateProjectCommandHandler(
     IProjectRepository repository,
     IProjectMemberRepository members,
     ICurrentUser currentUser,
+    IUnitOfWork unitOfWork,
+    IAccessVersionService accessVersions,
     TimeProvider timeProvider)
     : ICommandHandler<CreateProjectCommand, Guid>
 {
-    public Task<Result<Guid>> Handle(CreateProjectCommand request, CancellationToken cancellationToken)
+    public async Task<Result<Guid>> Handle(CreateProjectCommand request, CancellationToken cancellationToken)
     {
         if (!ActorGuard.TryGetActor(currentUser, out var actorId, out var authError))
         {
-            return Task.FromResult<Result<Guid>>(authError);
+            return authError;
         }
 
         try
@@ -38,14 +40,18 @@ public sealed class CreateProjectCommandHandler(
                 ProjectResponsibility.ProjectManager,
                 now);
 
+            await unitOfWork.BeginTransactionAsync(cancellationToken);
             repository.Add(project);
             members.Add(membership);
 
-            return Task.FromResult<Result<Guid>>(project.Id);
+            // Creating the project also creates the creator's active membership, which is an access change;
+            // the creator's current token becomes stale and a fresh login is required to manage the project.
+            await accessVersions.IncrementAsync(actorId, cancellationToken);
+            return project.Id;
         }
         catch (DomainException ex)
         {
-            return Task.FromResult<Result<Guid>>(Error.Validation(ex.Code, ex.Message));
+            return Error.Validation(ex.Code, ex.Message);
         }
     }
 }

@@ -24,7 +24,7 @@ public sealed class JwtTokenServiceTests
     {
         var userId = Guid.NewGuid();
 
-        var accessToken = CreateSut().Generate(new TokenSubject(userId, [], []));
+        var accessToken = CreateSut().Generate(new TokenSubject(userId, 1, [], []));
 
         var jwt = Read(accessToken.Token);
         Assert.Equal("RS256", jwt.Alg);
@@ -38,7 +38,7 @@ public sealed class JwtTokenServiceTests
     [Fact]
     public void Generate_sets_issued_at_expiration_and_lifetime()
     {
-        var accessToken = CreateSut().Generate(new TokenSubject(Guid.NewGuid(), [], []));
+        var accessToken = CreateSut().Generate(new TokenSubject(Guid.NewGuid(), 1, [], []));
 
         var jwt = Read(accessToken.Token);
         Assert.Equal(FixedNow.UtcDateTime, jwt.IssuedAt);
@@ -54,8 +54,8 @@ public sealed class JwtTokenServiceTests
         var userId = Guid.NewGuid();
         var sut = CreateSut();
 
-        var first = Read(sut.Generate(new TokenSubject(userId, [], [])).Token);
-        var second = Read(sut.Generate(new TokenSubject(userId, [], [])).Token);
+        var first = Read(sut.Generate(new TokenSubject(userId, 1, [], [])).Token);
+        var second = Read(sut.Generate(new TokenSubject(userId, 1, [], [])).Token);
 
         Assert.Equal(userId.ToString(), first.Subject);
         Assert.Equal(userId.ToString(), second.Subject);
@@ -68,6 +68,7 @@ public sealed class JwtTokenServiceTests
         var userId = Guid.NewGuid();
         var subject = new TokenSubject(
             userId,
+            1,
             ["Employee", "Viewer"],
             [
                 new UserClaim(CustomClaimTypes.Department, "Engineering"),
@@ -90,6 +91,7 @@ public sealed class JwtTokenServiceTests
     {
         var subject = new TokenSubject(
             Guid.NewGuid(),
+            1,
             [],
             [
                 new UserClaim(CustomClaimTypes.TeamCategory, "Backend"),
@@ -106,6 +108,7 @@ public sealed class JwtTokenServiceTests
     {
         var subject = new TokenSubject(
             Guid.NewGuid(),
+            1,
             ["Employee", "Employee"],
             [
                 new UserClaim(CustomClaimTypes.Department, "Engineering"),
@@ -121,9 +124,17 @@ public sealed class JwtTokenServiceTests
     [Fact]
     public void Generate_does_not_emit_roles_when_none_are_given()
     {
-        var jwt = Read(CreateSut().Generate(new TokenSubject(Guid.NewGuid(), [], [])).Token);
+        var jwt = Read(CreateSut().Generate(new TokenSubject(Guid.NewGuid(), 1, [], [])).Token);
 
         Assert.Empty(Values(jwt, CustomClaimTypes.Role));
+    }
+
+    [Fact]
+    public void Generate_emits_the_access_version_from_the_subject_as_a_single_canonical_claim()
+    {
+        var jwt = Read(CreateSut().Generate(new TokenSubject(Guid.NewGuid(), 42, [], [])).Token);
+
+        Assert.Equal(["42"], Values(jwt, CustomClaimTypes.AccessVersion));
     }
 
     [Fact]
@@ -132,6 +143,7 @@ public sealed class JwtTokenServiceTests
         var userId = Guid.NewGuid();
         var subject = new TokenSubject(
             userId,
+            7,
             ["Employee"],
             [
                 new UserClaim(CustomClaimTypes.Subject, Guid.NewGuid().ToString()),
@@ -152,7 +164,8 @@ public sealed class JwtTokenServiceTests
         Assert.Contains(JwtTestConfiguration.Audience, jwt.Audiences);
         Assert.Equal(FixedNow.AddSeconds(JwtTestConfiguration.LifetimeSeconds).UtcDateTime, jwt.ValidTo);
         Assert.Equal(["Employee"], Values(jwt, CustomClaimTypes.Role));
-        Assert.Empty(Values(jwt, CustomClaimTypes.AccessVersion));
+        // A forged persisted claim can never override the issuer-controlled access version.
+        Assert.Equal(["7"], Values(jwt, CustomClaimTypes.AccessVersion));
         Assert.NotEqual("forged", jwt.Id);
     }
 
@@ -161,6 +174,7 @@ public sealed class JwtTokenServiceTests
     {
         var subject = new TokenSubject(
             Guid.NewGuid(),
+            1,
             [],
             [
                 new UserClaim(CustomClaimTypes.Department, "Engineering"),

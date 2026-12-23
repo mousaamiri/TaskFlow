@@ -30,6 +30,6 @@ public static class CustomClaimTypes
     // Application-generated custom claim derived from trusted server-side state.
     public const string EmailVerified = "email_verified";
 
-    // Reserved for the future access-version mechanism (Phase 08/09); never emitted in Phase 05.
+    // Issuer-controlled freshness version introduced in Phase 08; persisted claims may never override it.
     public const string AccessVersion = "access_version";
 }

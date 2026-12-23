@@ -11,7 +11,8 @@ public sealed class DeactivateProjectMemberCommandHandler(
     IResourceAccess resourceAccess,
     ICurrentUser currentUser,
     IUnitOfWork unitOfWork,
-    IDatabaseLock databaseLock)
+    IDatabaseLock databaseLock,
+    IAccessVersionService accessVersions)
     : ICommandHandler<DeactivateProjectMemberCommand>
 {
     public async Task<Result> Handle(DeactivateProjectMemberCommand request, CancellationToken cancellationToken)
@@ -83,6 +84,7 @@ public sealed class DeactivateProjectMemberCommandHandler(
         }
 
         members.SetExpectedRowVersion(target, expectedVersion);
+        await accessVersions.IncrementAsync(target.UserId, cancellationToken);
         return Result.Success();
     }
 }

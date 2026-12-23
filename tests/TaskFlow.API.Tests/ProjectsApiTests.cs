@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API.Tests.Infrastructure;
+using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.API.Tests;
@@ -13,8 +15,24 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private Task<HttpClient> CreateClientAsync() =>
-        TestUsers.CreateAuthorizedClientAsync(factory, "ProjectManager");
+    private sealed record Session(ApplicationUser User, HttpClient Client) : IDisposable
+    {
+        public void Dispose() => Client.Dispose();
+    }
+
+    private async Task<Session> CreateSessionAsync()
+    {
+        var user = await TestUsers.CreateAsync(factory, "ProjectManager");
+        var client = await TestUsers.CreateMintedClientAsync(factory, user);
+        return new Session(user, client);
+    }
+
+    private async Task RefreshTokenAsync(HttpClient client, ApplicationUser user)
+    {
+        var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+    }
 
     private async Task<int> CountProjectsAsync()
     {
@@ -29,7 +47,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Full_lifecycle_create_get_update_delete()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         // Create
         var createResponse = await client.PostAsJsonAsync(
@@ -42,6 +61,10 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
         Assert.NotEqual(Guid.Empty, id);
         Assert.NotNull(createResponse.Headers.Location);
         Assert.Contains($"/api/projects/{id}", createResponse.Headers.Location!.ToString());
+
+        // Creating the project also created the creator's membership, bumping the creator's access version;
+        // the token used for the create is now stale, so re-mint before continuing.
+        await RefreshTokenAsync(client, session.User);
 
         // Get by Location with ETag
         var getResponse = await client.GetAsync(createResponse.Headers.Location);
@@ -108,6 +131,9 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
         var deleteResponse = await client.SendAsync(ProjectApiClient.Delete($"/api/projects/{id}", newEtag));
         Assert.Equal(HttpStatusCode.NoContent, deleteResponse.StatusCode);
 
+        // Deleting the project bumps every active member's access version, including the creator.
+        await RefreshTokenAsync(client, session.User);
+
         // Gone afterwards
         var getAfterDelete = await client.GetAsync($"/api/projects/{id}");
         Assert.Equal(HttpStatusCode.NotFound, getAfterDelete.StatusCode);
@@ -120,7 +146,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     public async Task Create_with_blank_name_returns_400_problem_without_persisting()
     {
         var before = await CountProjectsAsync();
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.PostAsJsonAsync("/api/projects", new { name = "   ", description = (string?)null });
 
@@ -137,7 +164,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Create_without_body_returns_400_problem()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/projects")
         {
             Content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json"),
@@ -154,7 +182,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Get_unknown_project_returns_404_problem()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.GetAsync($"/api/projects/{Guid.NewGuid()}");
 
@@ -169,9 +198,14 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Update_without_if_match_returns_428()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
         var create = await client.PostAsJsonAsync("/api/projects", new { name = "NoHeader", description = (string?)null });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var id = (await ReadJsonAsync(create)).GetProperty("id").GetGuid();
+
+        // The create bumped the creator's access version; re-mint so the 428 assertion is not masked by 401.
+        await RefreshTokenAsync(client, session.User);
 
         var response = await client.SendAsync(ProjectApiClient.PutJson(
             $"/api/projects/{id}",
@@ -184,7 +218,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_rejects_paging_outside_contract()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.GetAsync("/api/projects?offset=0&pageSize=101");
 
@@ -196,7 +231,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_rejects_negative_offset_with_400_problem()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.GetAsync("/api/projects?offset=-1&pageSize=100");
 
@@ -210,7 +246,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_accepts_maximum_offset()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.GetAsync("/api/projects?offset=2147483647&pageSize=100");
 
@@ -220,15 +257,18 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
         Assert.Empty(list.GetProperty("items").EnumerateArray());
     }
 
-    private async Task<(Guid Id, string ETag)> CreateAndReadETagAsync(HttpClient client)
+    private async Task<(Guid Id, string ETag)> CreateAndReadETagAsync(Session session)
     {
-        var create = await client.PostAsJsonAsync(
+        var create = await session.Client.PostAsJsonAsync(
             "/api/projects",
             new { name = "For concurrency", description = (string?)null });
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var id = (await ReadJsonAsync(create)).GetProperty("id").GetGuid();
 
-        var get = await client.GetAsync($"/api/projects/{id}");
+        // Creating the project bumped the creator's access version; re-mint before the follow-up read.
+        await RefreshTokenAsync(session.Client, session.User);
+
+        var get = await session.Client.GetAsync($"/api/projects/{id}");
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
 
         return (id, get.Headers.ETag!.Tag);
@@ -244,8 +284,9 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Delete_with_stale_etag_returns_412_and_keeps_record()
     {
-        using var client = await CreateClientAsync();
-        var (id, staleEtag) = await CreateAndReadETagAsync(client);
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
+        var (id, staleEtag) = await CreateAndReadETagAsync(session);
 
         // Change the row so the earlier ETag becomes stale.
         var update = await client.SendAsync(ProjectApiClient.PutJson(
@@ -268,8 +309,9 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Put_with_invalid_if_match_returns_400_problem()
     {
-        using var client = await CreateClientAsync();
-        var (id, _) = await CreateAndReadETagAsync(client);
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
+        var (id, _) = await CreateAndReadETagAsync(session);
 
         var response = await client.SendAsync(ProjectApiClient.PutJson(
             $"/api/projects/{id}",
@@ -287,8 +329,9 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Delete_with_invalid_if_match_returns_400_problem_and_keeps_record()
     {
-        using var client = await CreateClientAsync();
-        var (id, _) = await CreateAndReadETagAsync(client);
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
+        var (id, _) = await CreateAndReadETagAsync(session);
 
         var response = await client.SendAsync(ProjectApiClient.Delete($"/api/projects/{id}", "%%%not-base64%%%"));
 
@@ -302,7 +345,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Put_on_non_existing_project_returns_404_problem()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
         var missingId = Guid.NewGuid();
 
         var response = await client.SendAsync(ProjectApiClient.PutJson(
@@ -320,9 +364,10 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_skips_exactly_one_record_for_offset_one()
     {
-        using var client = await CreateClientAsync();
-        await CreateAndReadETagAsync(client);
-        await CreateAndReadETagAsync(client);
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
+        await CreateAndReadETagAsync(session);
+        await CreateAndReadETagAsync(session);
         var first = await ReadJsonAsync(await client.GetAsync("/api/projects?offset=0&pageSize=2"));
         var next = await ReadJsonAsync(await client.GetAsync("/api/projects?offset=1&pageSize=2"));
         Assert.Equal(1, next.GetProperty("offset").GetInt32());
@@ -334,7 +379,8 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task List_uses_default_page_size_of_20()
     {
-        using var client = await CreateClientAsync();
+        using var session = await CreateSessionAsync();
+        var client = session.Client;
 
         var response = await client.GetAsync("/api/projects");
 

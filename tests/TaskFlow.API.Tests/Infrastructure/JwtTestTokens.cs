@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,11 +17,11 @@ internal static class JwtTestTokens
 
     private static readonly JsonWebTokenHandler Handler = new();
 
-    public static string CreateValid(Guid userId)
+    public static string CreateValid(Guid userId, long accessVersion = 1)
     {
         var now = DateTimeOffset.UtcNow;
         return Create(
-            ClaimsForUser(userId),
+            ClaimsForUser(userId, accessVersion),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -29,15 +30,63 @@ internal static class JwtTestTokens
             now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
     }
 
-    public static string CreateWithClaims(Guid userId, IReadOnlyDictionary<string, object> extraClaims)
+    public static string CreateWithClaims(
+        Guid userId,
+        IReadOnlyDictionary<string, object> extraClaims,
+        long accessVersion = 1)
     {
         var now = DateTimeOffset.UtcNow;
-        var claims = ClaimsForUser(userId);
+        var claims = ClaimsForUser(userId, accessVersion);
         foreach (var (type, value) in extraClaims)
         {
             claims[type] = value;
         }
 
+        return Create(
+            claims,
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithoutAccessVersion(Guid userId)
+    {
+        var claims = ClaimsForUser(userId);
+        claims.Remove("access_version");
+        var now = DateTimeOffset.UtcNow;
+        return Create(
+            claims,
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithAccessVersionValue(Guid userId, object value)
+    {
+        var claims = ClaimsForUser(userId);
+        claims["access_version"] = value;
+        var now = DateTimeOffset.UtcNow;
+        return Create(
+            claims,
+            JwtTestConfiguration.Issuer,
+            JwtTestConfiguration.Audience,
+            JwtTestConfiguration.CreateSigningKey(),
+            SecurityAlgorithms.RsaSha256,
+            now,
+            now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
+    }
+
+    public static string CreateWithDuplicateAccessVersion(Guid userId)
+    {
+        var claims = ClaimsForUser(userId);
+        claims["access_version"] = new[] { "1", "2" };
+        var now = DateTimeOffset.UtcNow;
         return Create(
             claims,
             JwtTestConfiguration.Issuer,
@@ -74,10 +123,14 @@ internal static class JwtTestTokens
             now.AddSeconds(JwtTestConfiguration.LifetimeSeconds));
     }
 
-    public static string CreateWithExpiration(Guid userId, DateTimeOffset issuedAt, DateTimeOffset expires)
+    public static string CreateWithExpiration(
+        Guid userId,
+        DateTimeOffset issuedAt,
+        DateTimeOffset expires,
+        long accessVersion = 1)
     {
         return Create(
-            ClaimsForUser(userId),
+            ClaimsForUser(userId, accessVersion),
             JwtTestConfiguration.Issuer,
             JwtTestConfiguration.Audience,
             JwtTestConfiguration.CreateSigningKey(),
@@ -209,9 +262,15 @@ internal static class JwtTestTokens
 
     private static Dictionary<string, object> ClaimsForUser(Guid? userId)
     {
+        return ClaimsForUser(userId, 1);
+    }
+
+    private static Dictionary<string, object> ClaimsForUser(Guid? userId, long accessVersion)
+    {
         var claims = new Dictionary<string, object>
         {
             ["jti"] = Guid.NewGuid().ToString("N"),
+            ["access_version"] = accessVersion.ToString(CultureInfo.InvariantCulture),
         };
         if (userId is not null)
         {
