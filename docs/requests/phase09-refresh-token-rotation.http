@@ -1,0 +1,84 @@
+@baseUrl = http://localhost:5025
+
+# Fill these with your own demo values. Never commit real tokens, passwords or secrets.
+@userEmail = user@example.com
+@userPassword = <user-password>
+
+# Placeholders only — paste values you obtained locally. Never commit real JWTs, cookies or secrets.
+@csrfToken = <paste-csrfToken-from-GET-/api/auth/csrf>
+@accessToken = <paste-accessToken-from-login-or-refresh>
+@refreshCookie = <paste-__Secure-tf_refresh-cookie-value-from-login>
+@oldRefreshCookie = <paste-the-previous-__Secure-tf_refresh-cookie-value-before-rotation>
+
+# Phase 09 — Refresh token rotation, session families and revocation demo.
+# Sanitized: no real tokens, passwords, cookies or secrets.
+#
+# Prerequisites:
+# 1. API runs in Development with a valid RS256 signing key and a migrated database
+#    (migration AddRefreshTokens applied).
+# 2. A confirmed, active normal user exists.
+# 3. The refresh cookie is HttpOnly + Secure + SameSite=Lax + Path=/api/auth. Browsers only send a
+#    Secure cookie over HTTPS; over plain http://localhost a REST client must send the cookie
+#    header manually (e.g. "Cookie: __Secure-tf_refresh={{refreshCookie}}"). Do NOT disable Secure.
+# 4. Every cookie-based POST (login, refresh, logout) requires the anti-forgery header
+#    "X-CSRF-TOKEN" whose value comes from GET /api/auth/csrf (also sets the __Secure-tf_csrf cookie).
+# 5. Decode the JWT LOCALLY (never paste a real token into an external website). The payload must
+#    contain "sid" (canonical session id) alongside sub, jti, access_version, iss, aud, exp, iat, nbf.
+#
+# Read-only SQL inspection (never select TokenHash, PasswordHash or secrets in shared output):
+#   SELECT Id, UserId, ExpiresAtUtc, RevokedAtUtc, RevocationReason FROM RefreshSessions ORDER BY CreatedAtUtc DESC;
+#   SELECT Id, SessionId, ConsumedAtUtc, RevokedAtUtc, ReplacedById FROM RefreshTokens ORDER BY CreatedAtUtc DESC;
+
+### 1) Get an anti-forgery token (200, body { csrfToken }). Copy csrfToken into {{csrfToken}}.
+###    This response also sets the __Secure-tf_csrf cookie; keep it with the client cookie jar.
+GET {{baseUrl}}/api/auth/csrf
+
+### 2) Login (200, body { accessToken, tokenType, expiresAtUtc }).
+###    Capture the Set-Cookie: __Secure-tf_refresh=... value into {{refreshCookie}} and the
+###    accessToken into {{accessToken}}.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 3) Protected request with the access token (200)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{accessToken}}
+
+### 4) Refresh: rotate the session (200, new accessToken + new Set-Cookie refresh value).
+###    Send the refresh cookie AND the anti-forgery header. Keep the previous cookie value in
+###    {{oldRefreshCookie}} before overwriting {{refreshCookie}} so step 5 can demonstrate reuse.
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}
+
+### 5) Reuse of an OLD (already rotated) refresh cookie -> 401 auth.unauthorized.
+###    Presenting a consumed token triggers reuse detection and revokes the whole session family,
+###    including the successor issued in step 4. The cookie is cleared in the response.
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{oldRefreshCookie}}
+
+### 6) After reuse revocation, the successor cookie also fails -> 401 auth.unauthorized.
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}
+
+### 7) Logout the current session (204, idempotent, clears the cookie).
+###    Re-login first if the family above was revoked; otherwise use the current cookie.
+POST {{baseUrl}}/api/auth/logout
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}
+
+### 8) Logout-all: revoke every session family for the user and bump AccessVersion (204).
+###    Requires a valid Bearer access token. The current refresh cookie is cleared too.
+POST {{baseUrl}}/api/auth/logout-all
+Authorization: Bearer {{accessToken}}
+
+### 9) Any access token issued before logout-all is now stale -> 401 auth.unauthorized
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{accessToken}}
