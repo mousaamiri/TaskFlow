@@ -138,9 +138,20 @@ public sealed class JwtTokenServiceTests
     }
 
     [Fact]
+    public void Generate_emits_the_session_id_from_the_subject_as_a_single_canonical_claim()
+    {
+        var sessionId = Guid.NewGuid();
+
+        var jwt = Read(CreateSut().Generate(new TokenSubject(Guid.NewGuid(), 1, [], [], sessionId)).Token);
+
+        Assert.Equal([sessionId.ToString("N")], Values(jwt, CustomClaimTypes.SessionId));
+    }
+
+    [Fact]
     public void Generate_does_not_allow_claims_to_override_issuer_controlled_values()
     {
         var userId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
         var subject = new TokenSubject(
             userId,
             7,
@@ -155,7 +166,9 @@ public sealed class JwtTokenServiceTests
                 new UserClaim(CustomClaimTypes.IssuedAt, "0"),
                 new UserClaim(CustomClaimTypes.Role, "SuperAdmin"),
                 new UserClaim(CustomClaimTypes.AccessVersion, "999"),
-            ]);
+                new UserClaim(CustomClaimTypes.SessionId, "forged"),
+            ],
+            sessionId);
 
         var jwt = Read(CreateSut().Generate(subject).Token);
 
@@ -166,6 +179,7 @@ public sealed class JwtTokenServiceTests
         Assert.Equal(["Employee"], Values(jwt, CustomClaimTypes.Role));
         // A forged persisted claim can never override the issuer-controlled access version.
         Assert.Equal(["7"], Values(jwt, CustomClaimTypes.AccessVersion));
+        Assert.Equal([sessionId.ToString("N")], Values(jwt, CustomClaimTypes.SessionId));
         Assert.NotEqual("forged", jwt.Id);
     }
 

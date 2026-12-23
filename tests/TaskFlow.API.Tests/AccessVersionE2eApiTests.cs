@@ -27,8 +27,9 @@ public sealed class AccessVersionE2eApiTests(TaskFlowApiFactory factory)
         ApplicationUser user)
     {
         var accessVersion = await TestUsers.GetAccessVersionAsync(host, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(host, user.Id, accessVersion);
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
     }
 
     private static async Task AssertUnauthorizedAsync(HttpResponseMessage response)

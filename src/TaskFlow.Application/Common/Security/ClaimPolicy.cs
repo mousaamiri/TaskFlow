@@ -60,5 +60,6 @@ public static class ClaimPolicy
         CustomClaimTypes.Name,
         CustomClaimTypes.EmailVerified,
         CustomClaimTypes.AccessVersion,
+        CustomClaimTypes.SessionId,
     }.ToFrozenSet(StringComparer.Ordinal);
 }

@@ -44,7 +44,10 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<GetProjectsQuery, Result<PagedResult<ProjectDto>>>>());
 
         Assert.NotNull(provider.GetService<IRequestHandler<Register, Result>>());
-        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result<AccessToken>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result<SessionTokens>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<RefreshSession, Result<SessionTokens>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<LogoutSession, Result>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<LogoutAllSessions, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ConfirmEmail, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ResendConfirmation, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<ForgotPassword, Result>>());
@@ -66,12 +69,14 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<RevokeGrantCommand, Result>>());
 
         Assert.NotNull(provider.GetService<ITokenService>());
+        Assert.NotNull(provider.GetService<ISessionService>());
         Assert.NotNull(provider.GetService<IUserClaimsProvider>());
         Assert.NotNull(provider.GetService<ICurrentUser>());
         Assert.NotNull(provider.GetService<IPermissionService>());
         Assert.NotNull(provider.GetService<IRbacStore>());
         Assert.NotNull(provider.GetService<IPrivilegedAssurance>());
         Assert.NotNull(provider.GetService<IValidateOptions<JwtOptions>>());
+        Assert.NotNull(provider.GetService<IValidateOptions<RefreshOptions>>());
         var jwtOptions = provider.GetRequiredService<IOptions<JwtOptions>>();
         Assert.Equal(JwtTestConfiguration.Issuer, jwtOptions.Value.Issuer);
         Assert.Equal(JwtTestConfiguration.Audience, jwtOptions.Value.Audience);

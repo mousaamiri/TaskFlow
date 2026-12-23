@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Mapster;
 using MapsterMapper;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.API;
 using TaskFlow.API.Common;
@@ -62,7 +63,7 @@ public class ApiMappingConfigTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddApi();
+        services.AddApi(new ConfigurationBuilder().Build());
         services.AddApplication();
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
@@ -80,7 +81,7 @@ public class ApiMappingConfigTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddApi();
+        services.AddApi(new ConfigurationBuilder().Build());
         services.AddApplication();
         using var provider = services.BuildServiceProvider();
         using var secondProvider = services.BuildServiceProvider();

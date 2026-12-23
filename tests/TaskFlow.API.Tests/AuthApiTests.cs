@@ -26,9 +26,27 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
         var email = $"{Guid.NewGuid():N}@example.com";
         const string password = "Test-Old-Password1!";
         const string newPassword = "Test-New-Password2!";
+        async Task<string> GetCsrfAsync()
+        {
+            using var response = await client.GetAsync("/api/auth/csrf");
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+            Assert.NotNull(body);
+            return body.CsrfToken;
+        }
+
         async Task Post(string path, object body, HttpStatusCode expected)
         {
-            using var response = await client.PostAsJsonAsync("/api/auth/" + path, body);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/" + path)
+            {
+                Content = JsonContent.Create(body),
+            };
+            if (path == "login")
+            {
+                request.Headers.Add("X-CSRF-TOKEN", await GetCsrfAsync());
+            }
+
+            using var response = await client.SendAsync(request);
             Assert.Equal(expected, response.StatusCode);
             Assert.False(response.Headers.Contains("Set-Cookie"));
             if (expected == HttpStatusCode.Unauthorized)
@@ -41,10 +59,26 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
 
         async Task<string> LoginForToken(string passwordValue)
         {
-            using var response = await client.PostAsJsonAsync("/api/auth/login", new { email, password = passwordValue });
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+            {
+                Content = JsonContent.Create(new { email, password = passwordValue }),
+            };
+            request.Headers.Add("X-CSRF-TOKEN", await GetCsrfAsync());
+            using var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.False(response.Headers.Contains("Set-Cookie"));
-            var token = await response.Content.ReadFromJsonAsync<LoginResponse>();
+            var setCookie = response.Headers
+                .GetValues("Set-Cookie")
+                .Single(value => value.StartsWith("__Secure-tf_refresh=", StringComparison.Ordinal));
+            var refreshValue = setCookie.Split(';', 2)[0]["__Secure-tf_refresh=".Length..];
+            Assert.False(string.IsNullOrEmpty(refreshValue));
+            Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("samesite=lax", setCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("path=/api/auth", setCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("expires=", setCookie, StringComparison.OrdinalIgnoreCase);
+            var rawBody = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(refreshValue, rawBody, StringComparison.Ordinal);
+            var token = JsonSerializer.Deserialize<LoginResponse>(rawBody, JsonSerializerOptions.Web);
             Assert.NotNull(token);
             Assert.Equal("Bearer", token.TokenType);
             Assert.False(string.IsNullOrWhiteSpace(token.AccessToken));
@@ -61,6 +95,16 @@ public sealed class AuthApiTests(TaskFlowApiFactory factory)
         await Post("register", registration, HttpStatusCode.Accepted);
         await Post("register", registration, HttpStatusCode.Accepted);
         await Post("login", new { email, password }, HttpStatusCode.Unauthorized);
+        using (var failedLoginScope = host.Services.CreateScope())
+        {
+            var failedLoginDb = failedLoginScope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
+            var unconfirmedUserId = await failedLoginDb.Users
+                .Where(candidate => candidate.Email == email)
+                .Select(candidate => candidate.Id)
+                .SingleAsync();
+            Assert.False(await failedLoginDb.RefreshSessions.AnyAsync(session => session.UserId == unconfirmedUserId));
+        }
+
         await Post("resend-confirmation", new { email }, HttpStatusCode.Accepted);
         await Post("confirm-email", new { email, mail.Token }, HttpStatusCode.NoContent);
         var accessToken = await LoginForToken(password);

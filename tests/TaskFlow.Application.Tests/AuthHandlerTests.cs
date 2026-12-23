@@ -1,4 +1,5 @@
 using Moq;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Contracts;
@@ -8,8 +9,9 @@ namespace TaskFlow.Application.Tests;
 public sealed class AuthHandlerTests
 {
     private readonly Mock<IAccountService> _accounts = new(MockBehavior.Strict);
+    private readonly Mock<ISessionService> _sessions = new(MockBehavior.Strict);
 
-    private AuthHandler CreateSut() => new(_accounts.Object);
+    private AuthHandler CreateSut() => new(_accounts.Object, _sessions.Object);
 
     [Fact]
     public async Task Register_delegates_to_the_account_service()
@@ -31,7 +33,7 @@ public sealed class AuthHandlerTests
         var request = new Login { Email = "sam@example.com", Password = "Strong!Password1" };
         _accounts
             .Setup(accounts => accounts.LoginAsync(request, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<AccessToken>.Failure([Error.Unauthorized("auth.denied", "Invalid credentials.")]));
+            .ReturnsAsync(Result<SessionTokens>.Failure([Error.Unauthorized("auth.denied", "Invalid credentials.")]));
 
         var response = await CreateSut().Handle(request, CancellationToken.None);
 
@@ -44,10 +46,13 @@ public sealed class AuthHandlerTests
     public async Task Login_propagates_the_issued_access_token()
     {
         var request = new Login { Email = "sam@example.com", Password = "Strong!Password1" };
-        var token = new AccessToken("header.payload.signature", DateTimeOffset.UtcNow.AddMinutes(10));
+        var token = new SessionTokens(
+            new AccessToken("header.payload.signature", DateTimeOffset.UtcNow.AddMinutes(10)),
+            "refresh-token-value",
+            DateTimeOffset.UtcNow.AddDays(14));
         _accounts
             .Setup(accounts => accounts.LoginAsync(request, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<AccessToken>.Success(token));
+            .ReturnsAsync(Result<SessionTokens>.Success(token));
 
         var response = await CreateSut().Handle(request, CancellationToken.None);
 

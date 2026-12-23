@@ -424,8 +424,9 @@ public sealed class ResourceAuthorizationNegativeApiTests(TaskFlowApiFactory fac
     private async Task RefreshTokenAsync(HttpClient client, Guid userId)
     {
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, userId);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, userId, accessVersion);
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(userId, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(userId, accessVersion, sessionId));
     }
 
     private static async Task AssertUnauthorizedAsync(HttpResponseMessage response)
