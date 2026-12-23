@@ -7,7 +7,10 @@ using TaskFlow.Infrastructure.Rbac;
 
 namespace TaskFlow.Infrastructure.Identity;
 
-internal sealed class AccountStatusService(TaskFlowDbContext db) : IAccountStatusService
+internal sealed class AccountStatusService(
+    TaskFlowDbContext db,
+    ISessionService sessions,
+    IDatabaseLock databaseLock) : IAccountStatusService
 {
     private const string SuperAdminLock = "TaskFlow:SuperAdmin";
 
@@ -17,6 +20,7 @@ internal sealed class AccountStatusService(TaskFlowDbContext db) : IAccountStatu
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await RbacSqlLocks.AcquireAsync(db, SuperAdminLock, cancellationToken);
+            await databaseLock.AcquireAsync(SessionLocks.User(userId), cancellationToken);
             if (await IsEligibleSuperAdminAsync(userId, cancellationToken)
                 && await CountEligibleSuperAdminsAsync(cancellationToken) <= 1)
             {
@@ -31,6 +35,9 @@ internal sealed class AccountStatusService(TaskFlowDbContext db) : IAccountStatu
                 return deactivated;
             }
 
+            // Deactivation is a security event: every existing session family must be revoked in the same
+            // transaction so re-activation can never revive an old session.
+            await sessions.RevokeAllForUserAsync(userId, "deactivated", cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Result.Success();
         }

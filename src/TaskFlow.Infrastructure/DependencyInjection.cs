@@ -29,6 +29,10 @@ public static class DependencyInjection
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
             .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RefreshOptions>, RefreshOptionsValidator>();
+        services.AddOptions<RefreshOptions>()
+            .Bind(configuration.GetSection(RefreshOptions.SectionName))
+            .ValidateOnStart();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
@@ -54,6 +58,11 @@ public static class DependencyInjection
                         if (!AccessVersionClaimValidator.TryRead(context.Principal, out _))
                         {
                             context.Fail("Token does not contain a single valid access version claim.");
+                        }
+
+                        if (!SessionIdClaimValidator.TryRead(context.Principal, out _))
+                        {
+                            context.Fail("Token does not contain a single valid session id claim.");
                         }
 
                         return Task.CompletedTask;
@@ -94,6 +103,7 @@ public static class DependencyInjection
             .AddTokenProvider<ResetProvider>("TaskFlowReset");
         services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromHours(24));
         services.AddScoped<IAccountService, AccountService>();
+        services.AddScoped<ISessionService, SessionService>();
         services.AddScoped<ITokenService, JwtTokenService>();
         services.AddScoped<IUserClaimsProvider, UserClaimsProvider>();
         services.AddScoped<IAccessStateReader, AccessStateReader>();

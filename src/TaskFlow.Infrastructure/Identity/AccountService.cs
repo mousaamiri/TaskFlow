@@ -11,9 +11,9 @@ using TaskFlow.Infrastructure.Persistence;
 namespace TaskFlow.Infrastructure.Identity;
 
 internal sealed class AccountService(TaskFlowDbContext db, UserManager<ApplicationUser> users,
-    SignInManager<ApplicationUser> signIn, IAccountMail mail, ITokenService tokens,
+    SignInManager<ApplicationUser> signIn, IAccountMail mail, ISessionService sessions,
     IUserClaimsProvider claimsProvider, IAccessStateReader accessStates,
-    IAccessVersionService accessVersions) : IAccountService
+    IAccessVersionService accessVersions, IDatabaseLock databaseLock) : IAccountService
 {
     private const int LoginSnapshotAttempts = 3;
 
@@ -54,7 +54,7 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
         return Result.Success();
     }
 
-    public async Task<Result<AccessToken>> LoginAsync(Login request, CancellationToken cancellationToken)
+    public async Task<Result<SessionTokens>> LoginAsync(Login request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByEmailAsync(request.Email);
@@ -86,8 +86,8 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
             if (stateAfter is { IsActive: true, IsEmailConfirmed: true }
                 && stateAfter.AccessVersion == versionAtReload)
             {
-                return tokens.Generate(
-                    new TokenSubject(user.Id, versionAtReload, claims.Roles, claims.Claims));
+                return await sessions.CreateSessionAsync(
+                    user.Id, versionAtReload, claims.Roles, claims.Claims, cancellationToken);
             }
         }
 
@@ -139,6 +139,7 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await databaseLock.AcquireAsync(SessionLocks.User(user.Id), cancellationToken);
         if (!(await users.ResetPasswordAsync(user, request.Token, request.NewPassword)).Succeeded)
         {
             return Invalid;
@@ -146,6 +147,7 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
 
         // A password reset is a security event: prior access tokens must stop working immediately.
         await accessVersions.IncrementAsync(user.Id, cancellationToken);
+        await sessions.RevokeAllForUserAsync(user.Id, "password_reset", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }

@@ -8,4 +8,5 @@ public sealed record TokenSubject(
     Guid UserId,
     long AccessVersion,
     IReadOnlyList<string> Roles,
-    IReadOnlyList<UserClaim> Claims);
+    IReadOnlyList<UserClaim> Claims,
+    Guid SessionId = default);

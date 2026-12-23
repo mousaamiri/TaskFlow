@@ -44,6 +44,7 @@ internal sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider
             [CustomClaimTypes.Subject] = subject.UserId.ToString(),
             [CustomClaimTypes.JwtId] = Guid.NewGuid().ToString("N"),
             [CustomClaimTypes.AccessVersion] = subject.AccessVersion.ToString(CultureInfo.InvariantCulture),
+            [CustomClaimTypes.SessionId] = subject.SessionId.ToString("N"),
         };
 
         var roles = subject.Roles
