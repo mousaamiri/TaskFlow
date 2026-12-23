@@ -89,7 +89,16 @@ public sealed class PolicyProviderApiTests(TaskFlowApiFactory factory)
     {
         using var client = factory.CreateClient();
 
-        using var login = await client.PostAsJsonAsync("/api/auth/login", new { email = "nobody@example.com", password = "x" });
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<TaskFlow.API.Contracts.CsrfTokenResponse>();
+        Assert.NotNull(csrf);
+        using var loginRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new { email = "nobody@example.com", password = "x" }),
+        };
+        loginRequest.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
+        using var login = await client.SendAsync(loginRequest);
         // Reaching the login use case proves the route is not blocked by an authorization policy. Invalid
         // credentials still produce a 401, but as a ProblemDetails business response, not an empty challenge.
         Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);

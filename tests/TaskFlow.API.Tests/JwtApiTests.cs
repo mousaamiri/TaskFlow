@@ -62,8 +62,9 @@ public sealed class JwtApiTests(TaskFlowApiFactory factory)
     {
         var user = await TestUsers.CreateAsync(factory);
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
         using var client = factory.CreateClient();
-        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion));
+        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
 
         using var response = await client.SendAsync(request);
 
@@ -135,12 +136,14 @@ public sealed class JwtApiTests(TaskFlowApiFactory factory)
     {
         var user = await TestUsers.CreateAsync(factory);
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
         var now = DateTimeOffset.UtcNow;
         var token = JwtTestTokens.CreateWithExpiration(
             user.Id,
             now.AddHours(-1),
             now.AddSeconds(-15),
-            accessVersion);
+            accessVersion,
+            sessionId);
         using var client = factory.CreateClient();
         using var request = GetMe(token);
 
@@ -280,6 +283,7 @@ public sealed class JwtApiTests(TaskFlowApiFactory factory)
     {
         var user = await TestUsers.CreateAsync(factory);
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
         var token = JwtTestTokens.CreateWithClaims(user.Id, new Dictionary<string, object>
         {
             ["name"] = "demo-user",
@@ -289,7 +293,7 @@ public sealed class JwtApiTests(TaskFlowApiFactory factory)
             ["email_verified"] = "true",
             ["security_stamp"] = "should-not-leak",
             ["email"] = "user@example.com",
-        }, accessVersion);
+        }, accessVersion, sessionId);
         using var client = factory.CreateClient();
         using var request = GetMe(token);
 
@@ -313,8 +317,9 @@ public sealed class JwtApiTests(TaskFlowApiFactory factory)
     {
         var user = await TestUsers.CreateAsync(factory);
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
         using var client = factory.CreateClient();
-        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion));
+        using var request = GetMe(JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
 
         using var response = await client.SendAsync(request);
 

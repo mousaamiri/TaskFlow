@@ -47,7 +47,8 @@ public sealed class AccessVersionJwtApiTests(TaskFlowApiFactory factory)
     private async Task<string> MintTokenAsync(ApplicationUser user)
     {
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
-        return JwtTestTokens.CreateValid(user.Id, accessVersion);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
+        return JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId);
     }
 
     private async Task AssertRejectedAsync(string token)
@@ -80,10 +81,15 @@ public sealed class AccessVersionJwtApiTests(TaskFlowApiFactory factory)
         var user = await CreateUserAsync();
         var staleToken = JwtTestTokens.CreateValid(user.Id, 999);
         using var client = factory.CreateClient();
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        csrfResponse.EnsureSuccessStatusCode();
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenResponse>();
+        Assert.NotNull(csrf);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
         {
             Content = JsonContent.Create(new { email = user.Email, password = TestUsers.Password }),
         };
+        request.Headers.Add("X-CSRF-TOKEN", csrf.CsrfToken);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", staleToken);
 
         using var response = await client.SendAsync(request);
@@ -181,9 +187,21 @@ public sealed class AccessVersionJwtApiTests(TaskFlowApiFactory factory)
     public async Task Future_access_version_returns_401()
     {
         var user = await CreateUserAsync();
-        var token = JwtTestTokens.CreateValid(user.Id, 99);
+        var currentVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var liveSession = await TestUsers.CreateSessionAsync(factory, user.Id, currentVersion);
+        var liveToken = JwtTestTokens.CreateValid(user.Id, currentVersion, liveSession);
+        using (var client = factory.CreateClient())
+        using (var request = GetMe(liveToken))
+        using (var response = await client.SendAsync(request))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
 
-        await AssertRejectedAsync(token);
+        // The session row matches the future version so the sid check passes and only the version check rejects.
+        var futureSession = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion: 99);
+        var futureToken = JwtTestTokens.CreateValid(user.Id, 99, futureSession);
+
+        await AssertRejectedAsync(futureToken);
     }
 
     [Fact]

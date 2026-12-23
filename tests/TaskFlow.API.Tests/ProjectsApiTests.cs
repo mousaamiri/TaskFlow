@@ -30,8 +30,9 @@ public sealed class ProjectsApiTests(TaskFlowApiFactory factory)
     private async Task RefreshTokenAsync(HttpClient client, ApplicationUser user)
     {
         var accessVersion = await TestUsers.GetAccessVersionAsync(factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(factory, user.Id, accessVersion);
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
     }
 
     private async Task<int> CountProjectsAsync()

@@ -82,8 +82,9 @@ internal sealed class ResourceScenario : IAsyncDisposable
     {
         var client = _clientsByUser[user.Id];
         var accessVersion = await TestUsers.GetAccessVersionAsync(_factory, user.Id);
+        var sessionId = await TestUsers.CreateSessionAsync(_factory, user.Id, accessVersion);
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion));
+            new AuthenticationHeaderValue("Bearer", JwtTestTokens.CreateValid(user.Id, accessVersion, sessionId));
     }
 
     private async Task BuildAsync()
