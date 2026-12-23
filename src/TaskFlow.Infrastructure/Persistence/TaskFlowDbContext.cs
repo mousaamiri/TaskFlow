@@ -29,6 +29,9 @@ public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> option
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<ApplicationUser>().HasIndex(x => x.NormalizedEmail)
             .HasDatabaseName("EmailIndex").IsUnique();
+        modelBuilder.Entity<ApplicationUser>().Property(x => x.AccessVersion)
+            .HasDefaultValue(ApplicationUser.InitialAccessVersion)
+            .IsRequired();
         modelBuilder.Entity<UserProfile>(profile =>
         {
             profile.ToTable("UserProfiles");
