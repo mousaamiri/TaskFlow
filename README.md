@@ -247,6 +247,7 @@ Controller آن‌ها را صریحاً با `with` روی Command قرار م�
 - فاز ۷ بسته‌های `Mapster` و `Mapster.DependencyInjection` نسخهٔ `10.0.16` (MIT) را برای نگاشت اشیاء
   اضافه می‌کند ([تصمیم ۰۰۱۱](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md))؛ کلید پیکربندی تازه‌ای ندارد و Migration تازه `AddProjectMembersAndTasks` است.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
+- CI و Docker: GitHub Actions روی `ubuntu-latest` با SQL Server `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`، ایمیج‌های `mcr.microsoft.com/dotnet/sdk:10.0.405` و `mcr.microsoft.com/dotnet/aspnet:10.0.16`، و Docker Engine 29.10.1 (محلی).
 
 ## اجرای محلی از ریشهٔ solution
 
@@ -410,7 +411,7 @@ dotnet test tests/TaskFlow.Application.Tests -c Release --no-build
 dotnet test tests/TaskFlow.API.Tests -c Release --no-build --filter 'FullyQualifiedName~TestDatabaseGuardTests|FullyQualifiedName~OpenApiDocumentTests|FullyQualifiedName~JwtApiTests|FullyQualifiedName~JwtTokenServiceTests|FullyQualifiedName~JwtOptionsValidatorTests|FullyQualifiedName~CurrentUserTests'
 ```
 
-**هشدار: تست‌های یکپارچه جدول Projects دیتابیس تست را پاک می‌کنند.** فقط روی نمونهٔ محلی و دورریختنی کار کنید. پیش از اجرای کل مجموعه، در SQL Server یا LocalDB همان نمونه با دستور `CREATE DATABASE TaskFlow_Tests;` یک دیتابیس خالی بسازید. هر دو کلید اتصال باید تنظیم شده باشند. حساب تست را به دیتابیس تست محدود کنید. محافظ، نام دقیق `TaskFlow_Tests` را پیش از migration و پاک‌سازی بررسی می‌کند و اتصال فایل با `AttachDbFilename` مجاز نیست.
+**هشدار: تست‌های یکپارچه جدول Projects دیتابیس تست را پاک می‌کنند.** فقط روی نمونهٔ محلی و دورریختنی کار کنید. نخستین اجرا در صورت نبود دیتابیس، `TaskFlow_Tests` را با migration واقعی می‌سازد؛ اگر دیتابیس موجود باشد، محافظ نام دقیق `TaskFlow_Tests` و ناسازگاری تاریخچهٔ migration را بررسی می‌کند. هر دو کلید اتصال باید تنظیم شده باشند. حساب تست را به دیتابیس تست محدود کنید. اتصال فایل با `AttachDbFilename` مجاز نیست.
 
 تست‌های رقابت (`ResourceConcurrencyApiTests`) به دسترسی `VIEW SERVER STATE` (یا `VIEW SERVER PERFORMANCE STATE` در SQL Server 2022+) برای خواندن DMV نیاز دارند؛ در نبود این دسترسی صریحاً شکست می‌خورند و fallback ندارند.
 
@@ -442,6 +443,14 @@ reuse، رقابت دو refresh، logout/logout-all، CSRF، ویژگی‌های
 هستند. نتیجهٔ دقیق و تعداد تست‌های فاز ۹ در گزارش نهایی ثبت می‌شود؛ برای جزئیات به
 [تحویلی‌های فاز ۹](docs/phase09-deliverables.fa.md) مراجعه کنید.
 
+## CI و Docker
+
+- **Workflow:** `.github/workflows/ci.yml` روی Pull Requestها (به `main`، `develop` و `release/**`) و Pushهای `main`، `develop`، `release/**`، `feature/**` و `hotfix/**` اجرا می‌شود.
+- **دروازه‌ها:** locked restore (`dotnet restore TaskFlow.sln --locked-mode`)، build Release، `dotnet format --verify-no-changes`، architecture tests، unit/integration tests روی SQL Server ایزوله، `dotnet ef migrations has-pending-model-changes`، vulnerability scan با `dotnet package list --vulnerable --include-transitive`، secret scan با gitleaks و ساخت Docker image.
+- **Lock fileها:** `RestorePackagesWithLockFile=true` در `Directory.Build.props` فعال است و `packages.lock.json` هر پروژه ثبت شده است.
+- **Docker:** `Dockerfile` چندمرحله‌ای با ایمیج‌های pinned (`sdk:10.0.405` برای publish و `aspnet:10.0.16` برای اجرا)، کاربر non-root (`APP_UID`)، `.dockerignore` محدودکننده و بدون کپی اسرار. ساخت محلی: `docker build -t taskflow-api:local .`
+- **دامنه:** CD و Deployment خارج از دامنه است؛ CI برای فازهای آینده نیز قابل استفاده است.
+
 ## فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)
 
 فاز ۱۰ ورود دومرحله‌ای با TOTP، کدهای بازیابی یک‌بارمصرف، الزام 2FA برای `Admin`/`SuperAdmin`،
@@ -463,14 +472,14 @@ Audit امنیتی فقط‌افزودنی، غیرفعال‌سازی/فعال�
 - **آزمون‌ها:** `TwoFactorChallengeTests`/`AuditLogTests` (Domain)، `TwoFactorPolicyTests`/`TwoFactorValidatorTests`/
   `DeactivateAccountCommandHandlerTests`/`ReactivateAccountCommandHandlerTests` (Application)،
   `Phase10*ApiTests` و `SessionCleanupTests` (API/سرتاسری).
-- **نتیجهٔ نهایی آزمون‌ها (پس از اصلاحات پایانی):** **۸۷۶** تست موفق (Domain 143، Application 350، API 383)،
+- **نتیجهٔ نهایی آزمون‌ها (پس از اصلاحات پایانی):** **۸۸۷** تست موفق (Domain 143، Application 350، API 383، Architecture 11)،
   بدون شکست یا Skip. Baseline پیشین (۷۲۳ پایان فاز ۰۹ و ۸۳۲ اسنپ‌شات میانی فاز ۱۰) با این عدد جایگزین می‌شود؛
   عدد ۶۴۵ مربوط به فاز ۸ است.
 - **Audit و کدهای خطای جدید:** `auth.login.succeeded` روی مسیر دومرحله‌ای، `auth.login.failed` برای حساب ناشناس/غیرفعال، `auth.account.locked`، `authorization.denied` برای ردهای ممتاز و `500 auth.identity_write_failed` / `emergency.identity_write_failed` در صورت شکست `IdentityResult`. شاهد: `Phase10AuditCoverageApiTests`.
 - **بازیابی اضطراری مدیر (فقط CLI):**
   `dotnet run --project src/TaskFlow.API -- --emergency-recovery-2fa <email> --reason "<text>"`.
-- **محدودیت‌ها:** Frontend واقعی طبق تصمیم مالک پروژه (DECISION 01) خارج از دامنه است؛ CI وجود ندارد
-  (`CI — NOT RUN`)؛ `v0.10.0` منتشر نشد.
+- **محدودیت‌ها:** Frontend واقعی طبق تصمیم مالک پروژه (DECISION 01) خارج از دامنه است؛ CI در `.github/workflows/ci.yml`
+  پیاده‌سازی شد و روی GitHub Actions اجرا می‌شود؛ CD/Deployment خارج از دامنه است.
 
 جزئیات کامل (۴۰ مورد مستند و ۱۱ دمو)، قراردادهای کلاینت آینده و ماتریس گذار وضعیت در
 [تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](docs/adr/0014-phase10-identity-hardening.md)

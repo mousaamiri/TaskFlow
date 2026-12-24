@@ -596,8 +596,8 @@ X-CSRF-TOKEN: <csrf-token>
 
 - **Frontend واقعی و single-flight کلاینت:** `DEFERRED BY PROJECT OWNER — FRONTEND PROJECT` (DECISION 01).
   هیچ کلاینت واقعی یا HTTP Interceptor ساخته نشد؛ فقط قرارداد مستند شد.
-- **CI:** هیچ workflow GitHub Actions وجود ندارد → `CI — NOT RUN` (نه PASS).
-- **انتشار:** `v0.10.0` منتشر نشد؛ همهٔ تغییرات محلی روی شاخهٔ feature هستند.
+- **CI:** workflow `.github/workflows/ci.yml` شامل locked restore، build Release، format، architecture tests، unit/integration روی SQL Server ایزوله، migration validation، vulnerability scan، secret scan و Docker image build است؛ روی PR #8 سبز شد.
+- **انتشار:** `v0.10.0` از طریق GitFlow (feature → develop → release/v0.10.0 → main) منتشر می‌شود.
 - **`MutableTimeProvider`:** متد `CreateTimer` ندارد؛ بنابراین تست hosted-cleanup فقط اثبات می‌کند که
   حداقل یک اجرا کامل شده است، نه زمان‌بندی دقیق چند دور.
 - **سطح عمومی:** `SessionCleanupOptions`، `ISessionCleanupService` و `SessionCleanupSummary` عمومی
@@ -803,4 +803,4 @@ endpoint عمومی سطح حملهٔ اضافه می‌سازد.
 ## ۳۳. خارج از Scope
 
 Frontend واقعی و single-flight کلاینت (DEFERRED)، Audit Dashboard/Public API/SIEM، Helpdesk/Multi-Admin
-Approval/Break-Glass Framework، نقش یا permission جدید، CI (NOT RUN)، فاز ۱۱ و ۱۲.
+Approval/Break-Glass Framework، نقش یا permission جدید، فاز ۱۱ و ۱۲.

@@ -44,8 +44,8 @@
 | P10-36 | Audit Dashboard / Public Audit API / SIEM | Owner | §۹ | OUT OF SCOPE | — | — | — | OUT OF SCOPE |
 | P10-37 | Helpdesk / Multi-Admin Approval / Break-Glass Framework | Owner | DECISION 04 | OUT OF SCOPE | — | — | — | OUT OF SCOPE |
 | P10-38 | نقش یا permission جدید | Owner | DECISION 02 | OUT OF SCOPE | — | — | — | OUT OF SCOPE |
-| P10-39 | فاز ۱۱ (ماتریس جامع) و فاز ۱۲ (Docker/CI) | Owner | §۱۷ | OUT OF SCOPE | — | — | — | OUT OF SCOPE |
-| P10-40 | CI (GitHub Actions) | Owner | §۱۵ | OUT OF SCOPE | — | — | — | NOT RUN |
+| P10-39 | فاز ۱۱ (ماتریس جامع) و فاز ۱۲ (سایر موارد) | Owner | §۱۷ | OUT OF SCOPE (Docker/CI با تأیید مالک به فاز ۱۰ منتقل شد) | — | — | — | OUT OF SCOPE |
+| P10-40 | CI (GitHub Actions) | Owner | §۱۵ | PROJECT OWNER DECISION | `.github/workflows/ci.yml`, `.gitleaks.toml`, `Dockerfile`, `tests/TaskFlow.Architecture.Tests` | locked restore، build، format، architecture، tests روی SQL Server، migration، vulnerability، secret scan، Docker build | CI سبز روی PR #8 (GitHub Actions) | DONE |
 
 > وضعیت‌های `DONE` پس از اجرای واقعی تست‌ها و Gateها در گزارش نهایی با شاهد به‌روزرسانی می‌شوند؛ این ماتریس سند طراحی/ردیابی است و به‌تنهایی اثبات اجرا نیست.
 
@@ -58,4 +58,4 @@
 
 > به‌روزرسانی پس از اصلاحات پایانی فاز ۱۰ (رفع باقی‌مانده‌ها): (و) سناریوی شکست پایگاه‌داده و بازیابی Cleanup با trigger موقت SQL تست شد (`Cleanup_rolls_back_on_a_real_database_failure_and_recovers_on_the_next_run`)؛ (ز) شمارش تلاش ناموفق `VerifyPasswordAsync` زیر قفل کاربر و در تراکنش کوتاه انجام می‌شود و Lost Update رفع شد (`Phase10ConcurrencyApiTests`)؛ (ح) ناپایداری `Concurrent_logout_during_cleanup` ریشه‌یابی و با غیرفعال‌کردن cleanup پس‌زمینه در host مشترک تست رفع شد (۲۰/۲۰ تکرار موازی موفق)؛ (ط) اتمیک‌بودن عملیات امنیتی + Audit با Fault Injection و Rollback واقعی اثبات شد (`Phase10AtomicityFaultInjectionTests`)؛ (ی) مسیر CLI بازیابی اضطراری به‌صورت Full-Process روی DB ایزوله بدون نشت راز تست شد (`Phase10EmergencyRecoveryCliTests`)؛ (ک) R10-06، Kuhn-F2 و Kuhn-F5 تعیین تکلیف شدند: R10-06 = نشست ممتاز بدون اثبات 2FA رد می‌شود؛ Kuhn-F2 = چرخش `SecurityStamp` روی مصرف recovery code و یک‌بارمصرف‌بودن مجوز بازیابی اضطراری؛ Kuhn-F5 = خروجی یک‌بارمصرف مجوز روی stdout مستند شد.
 
-> Baseline شمارش تست: عدد نهایی **۸۷۶** (Domain 143، Application 350، API 383) است. اعداد پیشین ۷۲۳ (پایان فاز ۰۹) و ۸۳۲ (اسنپ‌شات میانی فاز ۱۰) با این عدد جایگزین می‌شوند؛ ۶۴۵ مربوط به فاز ۸ است.
+> Baseline شمارش تست: عدد نهایی **۸۸۷** (Domain 143، Application 350، API 383، Architecture 11) است. اعداد پیشین ۷۲۳ (پایان فاز ۰۹) و ۸۳۲ (اسنپ‌شات میانی فاز ۱۰) با این عدد جایگزین می‌شوند؛ ۶۴۵ مربوط به فاز ۸ است.

@@ -231,7 +231,7 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 - **Audit:** جدول `AuditLogs` (`Id, ActorId?, Action, ResourceType, ResourceId, Outcome, OccurredAtUtc, TraceId`) با واژگان ثابت `AuditActions`؛ `AuditLogSaveChangesInterceptor` + trigger `TR_AuditLogs_AppendOnly` (INSTEAD OF UPDATE/DELETE) فقط‌افزودنی؛ موفق هم‌تراکنش (fail-closed)، ردشده مستقل.
 - **پاک‌سازی نشست:** `SessionCleanupOptions` (`Enabled=true`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) + `SessionCleanupHostedService` (`BackgroundService`) نشست‌های منقضی‌شده پس از پایان retention را دسته‌ای حذف می‌کند؛ نشست فعال، Audit و کاربران دست‌نخورده می‌مانند.
 - **بازیابی اضطراری:** فقط CLI (`--emergency-recovery-2fa <email> --reason <text>`) با تأیید تعاملی، هویت اپراتور از OS، بدون endpoint HTTP؛ مجوز ثبت مجدد یک‌بارمصرف ۳۰ دقیقه‌ای.
-- **محدودیت‌ها:** Frontend واقعی طبق DECISION 01 خارج از دامنه است؛ CI وجود ندارد (`CI — NOT RUN`)؛ `v0.10.0` منتشر نشد.
+- **محدودیت‌ها:** Frontend واقعی طبق DECISION 01 خارج از دامنه است؛ CI در `.github/workflows/ci.yml` پیاده‌سازی شد؛ CD/Deployment خارج از دامنه است.
 - جزئیات، ماتریس گذار وضعیت، ۴۰ مورد مستند و ۱۱ دمو در [تحویلی‌های فاز ۱۰](phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](adr/0014-phase10-identity-hardening.md) و [ماتریس ردیابی فاز ۱۰](phase10-traceability.fa.md).
 
 ## ۹. برنامهٔ اجرا و پذیرش
