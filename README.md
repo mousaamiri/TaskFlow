@@ -222,6 +222,57 @@ Migration تازه `20261223053737_AddRefreshTokens` است؛ ارتقا از `v
 کاربران فعلی فقط باید دوباره وارد شوند. `Down` جدول‌های `RefreshTokens`/`RefreshSessions` را حذف می‌کند و
 نشست‌های تازه را از بین می‌برد. نتیجهٔ دقیق آزمون‌ها و دروازه‌های کیفیت در گزارش نهایی فاز ۹ ثبت می‌شود.
 
+## فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)
+
+فاز ۱۰ ورود دومرحله‌ای با **TOTP**، **کدهای بازیابی یک‌بارمصرف**، **الزام 2FA برای `Admin`/`SuperAdmin`**،
+**Audit امنیتی فقط‌افزودنی**، **غیرفعال‌سازی/فعال‌سازی حساب**، **بازیابی اضطراری CLI** و **پاک‌سازی پس‌زمینهٔ
+نشست‌های منقضی** را اضافه می‌کند. `TwoFactorService` روی provider استاندارد Identity
+(`AuthenticatorTokenProvider`) و API استاندارد Recovery Code بنا شده است؛ هیچ الگوریتم TOTP/هش/رمزنگاری
+اختصاصی نوشته نشد. `POST /api/auth/login` برای حساب بدون 2FA قرارداد فاز ۰۹ را حفظ می‌کند؛ برای حساب دارای
+2FA یا مدیر فاقد عامل، **هیچ** access/refresh/cookie/نشست صادر نمی‌کند و فقط یک **challenge** کوتاه‌عمر
+می‌دهد. `AccountStatusService` غیرفعال‌سازی/فعال‌سازی را در یک تراکنش با افزایش `AccessVersion`، چرخش
+`SecurityStamp`، ابطال همهٔ نشست‌ها و مصرف challengeهای باز انجام می‌دهد. Audit امنیتی فقط‌افزودنی است:
+interceptor برنامه (`AuditLogSaveChangesInterceptor`) + trigger پایگاه‌داده (`TR_AuditLogs_AppendOnly`)
+هر UPDATE/DELETE را رد می‌کنند. `SessionCleanupHostedService` (`BackgroundService`) نشست‌های منقضی‌شده پس از
+مهلت نگهداری (پیش‌فرض ۳۰ روز) را دسته‌ای پاک می‌کند؛ Audit و کاربران هرگز حذف نمی‌شوند. بازیابی اضطراری مدیر
+فقط از طریق CLI (`--emergency-recovery-2fa`) و بدون endpoint HTTP ممکن است. حساب غیرفعال حتی با نشست قبلی
+رد می‌شود. جزئیات کامل (۴۰ مورد مستند و ۱۱ دمو)، قراردادهای کلاینت آینده، ماتریس گذار وضعیت و ماتریس ردیابی در
+[تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](docs/adr/0014-phase10-identity-hardening.md)
+و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md) آمده است. مجموعهٔ درخواست‌ها:
+[phase10-identity-hardening.http](docs/requests/phase10-identity-hardening.http).
+
+> **سازگاری:** نشست‌های صادرشده پیش از استقرار فاز ۱۰ (بدون اثبات 2FA) برای حساب‌های ممتاز با `401` رد
+> می‌شوند و نیازمند ورود مجدد و ثبت عامل هستند. `Admin`/`SuperAdmin` فاقد 2FA فقط `requiresEnrollment`
+> می‌گیرند، نه نشست. حساب‌های غیرفعال حتی با JWT/refresh معتبر قبلی رد می‌شوند.
+
+### پیش‌نیازها و نسخه‌ها (فاز ۱۰)
+
+- همان پیش‌نیازهای solution: SDK `10.0.405` (باند `10.0.4xx`)، `net10.0`/C# 14، SQL Server 2022 یا
+  LocalDB، ابزار محلی `dotnet-ef` نسخهٔ `10.0.16`، و دسترسی NuGet.
+- فاز ۱۰ بستهٔ NuGet جدیدی اضافه نکرده است؛ بسته‌های موجود دست‌نخورده‌اند.
+- کلیدهای غیرحساس پیکربندی (بدون مقدار حساس): بخش `SessionCleanup`
+  (`Enabled=true`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) و `DataProtection:KeysPath`.
+  همهٔ آن‌ها در `appsettings.json` و `.env.example` آمده‌اند.
+- **Migration‌ها:** `20261223115911_AddPhase10IdentityHardening` (جدول‌های `AuditLogs` و
+  `TwoFactorChallenges`، ستون‌های `AspNetUsers`، `RefreshSessions.TwoFactorVerifiedAtLogin` و trigger
+  `TR_AuditLogs_AppendOnly`) و `20261223150827_AddPhase10ReplayRing` (ستون
+  `AspNetUsers.LastAcceptedTwoFactorCodeHashes` (`nvarchar(324)`) برای تشخیص replay کد TOTP).
+
+### restore، migration، اجرا و آزمون (فاز ۱۰)
+
+```powershell
+dotnet restore TaskFlow.sln
+dotnet build TaskFlow.sln -c Release --no-restore
+dotnet ef database update --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API --configuration Release --no-build
+dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile http
+dotnet test TaskFlow.sln -c Release --no-build
+```
+
+ارتقا از `v0.9.0` دادهٔ موجود را حفظ می‌کند؛ نشست‌های قدیمی `TwoFactorVerifiedAtLogin = 0` می‌گیرند و
+نشست‌های ممتاز v0.9.0 بدون اثبات 2FA رد می‌شوند (شاهد: `Phase10MigrationUpgradeTests`). مسیر بازگشت
+(`Down`) هر دو migration نیز اجرا و بررسی می‌شود. برای Bootstrap اولیهٔ `SuperAdmin`:
+`dotnet run --project src/TaskFlow.API -- --bootstrap-superadmin <email>`.
+
 ## نگاشت اشیاء با Mapster (فاز ۷)
 
 نگاشت‌های دستی تکراری (`From` روی Responseها، ساخت دستی `PagedResult<...>` و Commandها) با **Mapster**
@@ -250,6 +301,7 @@ Controller آن‌ها را صریحاً با `with` روی Command قرار م�
   اضافه می‌کند ([تصمیم ۰۰۱۱](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md))؛ کلید پیکربندی تازه‌ای ندارد و Migration تازه `AddProjectMembersAndTasks` است.
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 - CI و Docker: GitHub Actions روی `ubuntu-latest` با SQL Server `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`، ایمیج‌های `mcr.microsoft.com/dotnet/sdk:10.0.405` و `mcr.microsoft.com/dotnet/aspnet:10.0.16`، و Docker Engine 29.10.1 (محلی).
+- فاز ۱۰ کلیدهای غیرحساس `SessionCleanup` (`Enabled`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) و `DataProtection:KeysPath` و Migration‌های `AddPhase10IdentityHardening`/`AddPhase10ReplayRing` را اضافه می‌کند؛ بستهٔ NuGet جدیدی ندارد.
 
 ## اجرای محلی از ریشهٔ solution
 
@@ -327,10 +379,11 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 4. `GET /api/me/permissions` قابلیت‌های سراسری فعلی کاربر را برمی‌گرداند و با Snapshot نقش‌ها در `/api/me`
    یکی نیست.
 5. Grant موقت با `POST /api/admin/users/{userId}/grants` (`permissionCode`، `reason`، `expiresAtUtc` با
-   Offset صفر و در آینده) ساخته می‌شود. در فاز ۶ Step-up واقعی وجود ندارد و پیاده‌سازی تولیدی
-   `IPrivilegedAssurance` همیشه رد می‌کند؛ بنابراین این مسیر در محیط واقعی تا فاز ۱۰ `403`
-   (`privileged.step_up_required`) می‌دهد و سناریوی کامل فقط با آداپتور تستی
-   (`RbacGrantApiTests`) قابل اجراست. نمونهٔ درخواست‌ها در
+   Offset صفر و در آینده) ساخته می‌شود. در فاز ۶ Step-up واقعی وجود نداشت و پیاده‌سازی تولیدی
+   `IPrivilegedAssurance` همیشه رد می‌کرد؛ از فاز ۱۰ `IPrivilegedAssurance` واقعی
+   (`SessionTwoFactorAssurance`) ثبت شده و این مسیر فقط با نشستی که پس از تکمیل 2FA ساخته شده مجاز است
+   (وگرنه `403 privileged.step_up_required`). سناریوی کامل در `RbacGrantApiTests` با آداپتور تستی هم
+   پوشش داده شده است. نمونهٔ درخواست‌ها در
    [docs/requests/phase06-rbac.http](docs/requests/phase06-rbac.http) است.
 
 ## دموی عضویت پروژه و مجوز کار (فاز ۷)
@@ -367,8 +420,8 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 6. ورود مجدد → `jwtB` با `access_version` جدید؛ `/api/me` → `200` و عملیات بدون مجوز → `403`.
 7. عضویت پروژه را غیرفعال کنید → `jwtB` کهنه می‌شود (`401`)؛ ورود مجدد → `404` محلی.
 8. Grant موقت بسازید و زمان را از انقضا بگذرانید → JWT معتبر (`/api/me` 200) اما عملیات `403`.
-   توجه: در محیط Dev، مسیر ساخت Grant به‌خاطر `DenyAllPrivilegedAssurance` `403` می‌دهد؛ سناریوی کامل
-   در `RbacGrantApiTests` با آداپتور تستی پوشش داده شده است.
+   توجه: از فاز ۱۰ ساخت Grant به نشست تأییدشده با 2FA نیاز دارد (`SessionTwoFactorAssurance`)؛ در نبود آن
+   `403 privileged.step_up_required` می‌دهد. سناریوی کامل در `RbacGrantApiTests` با آداپتور تستی پوشش داده شده است.
 
 نمونهٔ کامل درخواست‌ها در
 [docs/requests/phase08-end-to-end-security.http](docs/requests/phase08-end-to-end-security.http) است.
@@ -392,6 +445,36 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 
 نمونهٔ کامل درخواست‌ها در
 [docs/requests/phase09-refresh-token-rotation.http](docs/requests/phase09-refresh-token-rotation.http) است.
+
+## دموی سخت‌سازی هویت و 2FA (فاز ۱۰)
+
+1. پیش‌نیاز: API در Development با کلید امضای RS256 معتبر و دیتابیس مهاجرت‌شده اجرا شود؛ یک کاربر عادی
+   تأییدشده و یک مدیر (`Admin`/`SuperAdmin`) موجود باشد. همهٔ درخواست‌های cookie‌محور هدر `X-CSRF-TOKEN`
+   را از `GET /api/auth/csrf` می‌گیرند.
+2. **ورود بدون 2FA:** `POST /api/auth/login` برای کاربر عادی بدون 2FA → `200 { status: "authenticated", ... }`
+   + cookie refresh؛ رویداد `auth.login.succeeded`.
+3. **ثبت اجباری مدیر:** `POST /api/auth/login` مدیر فاقد 2FA → `200 { status: "requiresEnrollment", challengeToken }`
+   (بدون نشست)؛ سپس `POST /api/auth/2fa/enroll/begin` → `{ sharedKey, authenticatorUri }` و
+   `POST /api/auth/2fa/enroll/confirm` با کد Authenticator → `200 { accessToken, recoveryCodes }` + cookie.
+4. **ورود دومرحله‌ای:** `POST /api/auth/login` مدیر دارای 2FA → `requiresTwoFactor`؛ سپس
+   `POST /api/auth/login/2fa` با `{ challengeToken, code }` → `200 authenticated` + cookie. کد نامعتبر →
+   `401 auth.denied` و افزایش `Attempts`.
+5. **کد بازیابی:** `POST /api/auth/login/2fa` با `{ challengeToken, code: "<recovery-code>" }` → نشست جدید،
+   چرخش `SecurityStamp`، `AccessVersion + 1` و ابطال نشست‌های قبلی؛ همان کد دوباره → `401`.
+6. **خاموش‌کردن 2FA اجباری:** `POST /api/auth/2fa/disable` برای مدیر → `403 twofactor.mandatory`.
+7. **غیرفعال‌سازی:** `POST /api/admin/users/{userId}/deactivate` (Bearer) → `204`؛ سپس JWT قدیمی و refresh
+   قدیمی هدف `401` می‌گیرند و ورود مجدد `401 auth.denied`. `POST /api/admin/users/{userId}/reactivate` →
+   `204` و نشست قبلی هرگز احیا نمی‌شود.
+8. **پاک‌سازی نشست:** اجرای `ISessionCleanupService.RunOnceAsync` یا انتظار `SessionCleanupHostedService`
+   نشست‌های منقضی‌شده پس از مهلت نگهداری را حذف می‌کند؛ `AuditLogs` و کاربران دست‌نخورده می‌مانند.
+9. **بازیابی اضطراری CLI:**
+   `dotnet run --project src/TaskFlow.API -- --emergency-recovery-2fa <email> --reason "<text>"` و تایپ
+   `YES`؛ مجوز ثبت مجدد یک‌بارمصرف روی کنسول چاپ می‌شود (فقط برای اپراتور تعاملی).
+10. **Audit فقط‌افزودنی:** تلاش برای `UPDATE`/`DELETE` روی `AuditLogs` (از EF یا SQL خام) با
+    `InvalidOperationException("AuditLogs is append-only.")` یا خطای trigger (`THROW 51000`) رد می‌شود.
+
+نمونهٔ کامل درخواست‌ها در
+[docs/requests/phase10-identity-hardening.http](docs/requests/phase10-identity-hardening.http) است.
 
 ## دموی CRUD و قرارداد عمومی
 
@@ -445,6 +528,14 @@ reuse، رقابت دو refresh، logout/logout-all، CSRF، ویژگی‌های
 هستند. نتیجهٔ دقیق و تعداد تست‌های فاز ۹ در گزارش نهایی ثبت می‌شود؛ برای جزئیات به
 [تحویلی‌های فاز ۹](docs/phase09-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۱۰ شامل مدل‌های Domain (`TwoFactorChallengeTests`، `AuditLogTests`)، سیاست/اعتبارسنجی و
+Handlerهای Application (`TwoFactorPolicyTests`، `TwoFactorValidatorTests`،
+`DeactivateAccountCommandHandlerTests`، `ReactivateAccountCommandHandlerTests`) و مجموعهٔ API/سرتاسری
+(`Phase10*ApiTests`، `SessionCleanupTests`، `Phase10AtomicityFaultInjectionTests`،
+`Phase10EmergencyRecoveryCliTests`، `Phase10MigrationUpgradeTests`) هستند. مجموع تست‌های پروژه پس از فاز ۱۰:
+**۸۸۷** (Domain 143، Application 350، API 383، Architecture 11)، بدون شکست یا Skip. برای جزئیات به
+[تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md) مراجعه کنید.
+
 ## CI و Docker
 
 - **Workflow:** `.github/workflows/ci.yml` روی Pull Requestها (به `main`، `develop` و `release/**`) و Pushهای `main`، `develop`، `release/**`، `feature/**` و `hotfix/**` اجرا می‌شود.
@@ -452,41 +543,6 @@ reuse، رقابت دو refresh، logout/logout-all، CSRF، ویژگی‌های
 - **Lock fileها:** `RestorePackagesWithLockFile=true` در `Directory.Build.props` فعال است و `packages.lock.json` هر پروژه ثبت شده است.
 - **Docker:** `Dockerfile` چندمرحله‌ای با ایمیج‌های pinned (`sdk:10.0.405` برای publish و `aspnet:10.0.16` برای اجرا)، کاربر non-root (`APP_UID`)، `.dockerignore` محدودکننده و بدون کپی اسرار. ساخت محلی: `docker build -t taskflow-api:local .`
 - **دامنه:** CD و Deployment خارج از دامنه است؛ CI برای فازهای آینده نیز قابل استفاده است.
-
-## فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)
-
-فاز ۱۰ ورود دومرحله‌ای با TOTP، کدهای بازیابی یک‌بارمصرف، الزام 2FA برای `Admin`/`SuperAdmin`،
-Audit امنیتی فقط‌افزودنی، غیرفعال‌سازی/فعال‌سازی حساب، بازیابی اضطراری CLI و پاک‌سازی پس‌زمینهٔ
-نشست‌های منقضی را اضافه می‌کند. `POST /api/auth/login` برای حساب بدون 2FA قرارداد فاز ۰۹ را حفظ می‌کند و
-برای حساب دارای 2FA یا مدیر فاقد عامل فقط یک challenge کوتاه‌عمر می‌دهد (بدون access/refresh/cookie).
-حساب غیرفعال حتی با نشست قبلی رد می‌شود.
-
-- **Migration‌ها:** `20261223115911_AddPhase10IdentityHardening` (جدول‌های `AuditLogs` و
-  `TwoFactorChallenges`، ستون‌های `AspNetUsers`، `RefreshSessions.TwoFactorVerifiedAtLogin` و trigger
-  `TR_AuditLogs_AppendOnly`).
-  `20261223150827_AddPhase10ReplayRing` ستون `AspNetUsers.LastAcceptedTwoFactorCodeHashes` (`nvarchar(324)`) را برای تشخیص replay کد TOTP اضافه می‌کند.
-- **Endpointها:** `POST /api/auth/login/2fa`، `POST /api/auth/2fa/enroll/begin`،
-  `POST /api/auth/2fa/enroll/confirm`، `POST /api/auth/2fa/setup`، `POST /api/auth/2fa/confirm`،
-  `POST /api/auth/2fa/recovery-codes/regenerate`، `POST /api/auth/2fa/disable`،
-  `POST /api/admin/users/{userId}/deactivate` و `POST /api/admin/users/{userId}/reactivate`.
-- **تنظیمات غیرحساس:** بخش `SessionCleanup` (`Enabled=true`, `RetentionDays=30`, `IntervalHours=24`,
-  `BatchSize=500`) و `DataProtection:KeysPath`.
-- **آزمون‌ها:** `TwoFactorChallengeTests`/`AuditLogTests` (Domain)، `TwoFactorPolicyTests`/`TwoFactorValidatorTests`/
-  `DeactivateAccountCommandHandlerTests`/`ReactivateAccountCommandHandlerTests` (Application)،
-  `Phase10*ApiTests` و `SessionCleanupTests` (API/سرتاسری).
-- **نتیجهٔ نهایی آزمون‌ها (پس از اصلاحات پایانی):** **۸۸۷** تست موفق (Domain 143، Application 350، API 383، Architecture 11)،
-  بدون شکست یا Skip. Baseline پیشین (۷۲۳ پایان فاز ۰۹ و ۸۳۲ اسنپ‌شات میانی فاز ۱۰) با این عدد جایگزین می‌شود؛
-  عدد ۶۴۵ مربوط به فاز ۸ است.
-- **Audit و کدهای خطای جدید:** `auth.login.succeeded` روی مسیر دومرحله‌ای، `auth.login.failed` برای حساب ناشناس/غیرفعال، `auth.account.locked`، `authorization.denied` برای ردهای ممتاز و `500 auth.identity_write_failed` / `emergency.identity_write_failed` در صورت شکست `IdentityResult`. شاهد: `Phase10AuditCoverageApiTests`.
-- **بازیابی اضطراری مدیر (فقط CLI):**
-  `dotnet run --project src/TaskFlow.API -- --emergency-recovery-2fa <email> --reason "<text>"`.
-- **محدودیت‌ها:** Frontend واقعی طبق تصمیم مالک پروژه (DECISION 01) خارج از دامنه است؛ CI در `.github/workflows/ci.yml`
-  پیاده‌سازی شد و روی GitHub Actions اجرا می‌شود؛ CD/Deployment خارج از دامنه است.
-
-جزئیات کامل (۴۰ مورد مستند و ۱۱ دمو)، قراردادهای کلاینت آینده و ماتریس گذار وضعیت در
-[تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](docs/adr/0014-phase10-identity-hardening.md)
-و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md) آمده است. مجموعهٔ درخواست‌ها:
-[phase10-identity-hardening.http](docs/requests/phase10-identity-hardening.http).
 
 ## معماری و شواهد
 
