@@ -21,13 +21,15 @@ public sealed class RefreshSession
         Guid userId,
         long accessVersionAtLogin,
         DateTimeOffset createdAtUtc,
-        DateTimeOffset expiresAtUtc)
+        DateTimeOffset expiresAtUtc,
+        bool twoFactorVerifiedAtLogin)
     {
         Id = id;
         UserId = userId;
         AccessVersionAtLogin = accessVersionAtLogin;
         CreatedAtUtc = createdAtUtc;
         ExpiresAtUtc = expiresAtUtc;
+        TwoFactorVerifiedAtLogin = twoFactorVerifiedAtLogin;
         ConcurrencyStamp = Guid.NewGuid();
     }
 
@@ -36,6 +38,12 @@ public sealed class RefreshSession
     public Guid UserId { get; private set; }
 
     public long AccessVersionAtLogin { get; private set; }
+
+    /// <summary>
+    /// True only when this session was created by completing a successful second-factor challenge. Privileged
+    /// accounts require a session with this flag; sessions minted from password-only login do not carry it.
+    /// </summary>
+    public bool TwoFactorVerifiedAtLogin { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
@@ -60,7 +68,8 @@ public sealed class RefreshSession
         Guid userId,
         long accessVersionAtLogin,
         DateTimeOffset createdAtUtc,
-        DateTimeOffset expiresAtUtc)
+        DateTimeOffset expiresAtUtc,
+        bool twoFactorVerifiedAtLogin = false)
     {
         if (id == Guid.Empty)
         {
@@ -79,7 +88,13 @@ public sealed class RefreshSession
             throw new DomainException("session.expiry", "The session must expire after it was created.");
         }
 
-        return new RefreshSession(id, userId, accessVersionAtLogin, createdAtUtc, expiresAtUtc);
+        return new RefreshSession(
+            id,
+            userId,
+            accessVersionAtLogin,
+            createdAtUtc,
+            expiresAtUtc,
+            twoFactorVerifiedAtLogin);
     }
 
     public void MarkRotated(DateTimeOffset nowUtc)

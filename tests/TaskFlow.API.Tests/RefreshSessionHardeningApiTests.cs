@@ -285,18 +285,22 @@ public sealed class RefreshSessionHardeningApiTests(TaskFlowApiFactory factory)
                 userId = Guid.NewGuid();
                 roleId = (await db.Roles.SingleAsync(role => role.NormalizedName == "VIEWER")).Id;
                 var now = DateTimeOffset.UtcNow;
-                db.Users.Add(new ApplicationUser
-                {
-                    Id = userId,
-                    Email = $"upgrade-{userId:N}@example.com",
-                    UserName = $"upgrade-{userId:N}@example.com",
-                    NormalizedEmail = $"UPGRADE-{userId:N}@EXAMPLE.COM",
-                    NormalizedUserName = $"UPGRADE-{userId:N}@EXAMPLE.COM",
-                    EmailConfirmed = true,
-                    IsActive = true,
-                    AccessVersion = 3,
-                });
-                db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = roleId });
+                // The user row is seeded with raw SQL against the v0.8 schema: the current EF model also maps
+                // Phase 10 columns that do not exist yet at this migration level.
+                var email = $"upgrade-{userId:N}@example.com";
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO [AspNetUsers]
+                        ([Id], [IsActive], [CreatedAtUtc], [UserName], [NormalizedUserName], [Email], [NormalizedEmail],
+                         [EmailConfirmed], [SecurityStamp], [ConcurrencyStamp], [PhoneNumberConfirmed], [TwoFactorEnabled],
+                         [LockoutEnabled], [AccessFailedCount], [AccessVersion])
+                    VALUES
+                        ({userId}, {true}, {now}, {email}, {email.ToUpperInvariant()}, {email}, {email.ToUpperInvariant()},
+                         {true}, {Guid.NewGuid().ToString()}, {Guid.NewGuid().ToString()}, {false}, {false},
+                         {true}, {0}, {3L})
+                    """);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO [AspNetUserRoles] ([UserId], [RoleId]) VALUES ({userId}, {roleId})
+                    """);
                 var project = Project.Create(Guid.NewGuid(), "Upgrade project", null, now);
                 projectId = project.Id;
                 db.Projects.Add(project);

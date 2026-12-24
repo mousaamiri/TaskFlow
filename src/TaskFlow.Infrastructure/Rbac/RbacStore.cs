@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Domain.Common;
@@ -15,7 +16,9 @@ internal sealed class RbacStore(
     TaskFlowDbContext db,
     UserManager<ApplicationUser> users,
     TimeProvider timeProvider,
-    IAccessVersionService accessVersions) : IRbacStore
+    IAccessVersionService accessVersions,
+    ICurrentUser currentUser,
+    IAuditLogWriter audit) : IRbacStore
 {
     public async Task<IReadOnlyList<RoleInfo>> ListRolesAsync(CancellationToken cancellationToken)
     {
@@ -156,6 +159,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementRoleMembersAsync(roleId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.RolePermissionAdded,
+                AuditResourceTypes.Role,
+                roleId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -175,6 +186,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementRoleMembersAsync(roleId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.RolePermissionRemoved,
+                AuditResourceTypes.Role,
+                roleId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -210,6 +229,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementAsync(userId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.RoleAssigned,
+                AuditResourceTypes.User,
+                userId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -262,6 +289,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementAsync(userId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.RoleRemoved,
+                AuditResourceTypes.User,
+                userId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -338,6 +373,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementAsync(userId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.GrantCreated,
+                AuditResourceTypes.User,
+                userId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return new GrantInfo(
@@ -393,6 +436,14 @@ internal sealed class RbacStore(
         }
 
         await accessVersions.IncrementAsync(userId, cancellationToken);
+        await audit.WriteAsync(
+            new AuditEvent(
+                currentUser.UserId,
+                AuditActions.GrantRevoked,
+                AuditResourceTypes.User,
+                userId.ToString(),
+                AuditOutcomes.Success),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }

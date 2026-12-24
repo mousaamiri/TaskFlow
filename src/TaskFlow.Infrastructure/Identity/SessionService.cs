@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Contracts;
 using TaskFlow.Domain.Sessions;
@@ -23,6 +24,7 @@ internal sealed class SessionService(
     IAccessStateReader accessStates,
     IDatabaseLock databaseLock,
     IAccessVersionService accessVersions,
+    IAuditLogWriter audit,
     IOptions<RefreshOptions> refreshOptions,
     TimeProvider timeProvider,
     ILogger<SessionService> logger) : ISessionService
@@ -43,6 +45,8 @@ internal sealed class SessionService(
         long accessVersion,
         IReadOnlyList<string> roles,
         IReadOnlyList<UserClaim> claims,
+        bool twoFactorVerified,
+        AuditEvent? auditEvent,
         CancellationToken cancellationToken)
     {
         var now = Now;
@@ -54,10 +58,16 @@ internal sealed class SessionService(
 
         var sessionId = Guid.NewGuid();
         var expiresAtUtc = now.Add(FamilyLifetime);
-        var session = RefreshSession.Create(sessionId, userId, accessVersion, now, expiresAtUtc);
+        var session = RefreshSession.Create(
+            sessionId, userId, accessVersion, now, expiresAtUtc, twoFactorVerifiedAtLogin: twoFactorVerified);
         var token = RefreshToken.Create(Guid.NewGuid(), sessionId, userId, hash, now, expiresAtUtc);
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // When called from a flow that already owns a transaction (for example completing a 2FA challenge),
+        // participate in that ambient transaction instead of opening and committing a nested one.
+        var ownTransaction = db.Database.CurrentTransaction is null;
+        await using var transaction = ownTransaction
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
         await databaseLock.AcquireAsync(SessionLocks.User(userId), cancellationToken);
 
         // Re-read the live account state inside the transaction so the session cannot be created for a stale
@@ -66,17 +76,27 @@ internal sealed class SessionService(
         var state = await accessStates.GetAsync(userId, cancellationToken);
         if (state is null || !state.IsActive || !state.IsEmailConfirmed || state.AccessVersion != accessVersion)
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+            }
             return SessionUnauthorized;
         }
 
         db.RefreshSessions.Add(session);
         db.RefreshTokens.Add(token);
+        if (auditEvent is not null)
+        {
+            audit.Add(auditEvent);
+        }
         await db.SaveChangesAsync(cancellationToken);
 
         var accessToken = tokens.Generate(
             new TokenSubject(userId, accessVersion, roles, claims, sessionId));
-        await transaction.CommitAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
         return new SessionTokens(accessToken, rawToken, expiresAtUtc);
     }
 
@@ -126,6 +146,7 @@ internal sealed class SessionService(
                 item.Id,
                 item.UserId,
                 item.AccessVersionAtLogin,
+                item.TwoFactorVerifiedAtLogin,
                 item.RevokedAtUtc,
                 item.ExpiresAtUtc,
             })
@@ -150,6 +171,14 @@ internal sealed class SessionService(
         var state = await accessStates.GetAsync(session.UserId, cancellationToken);
         if (state is null || !state.IsActive || !state.IsEmailConfirmed
             || state.AccessVersion != session.AccessVersionAtLogin)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return SessionUnauthorized;
+        }
+
+        // Refresh never creates 2FA proof: a privileged account must present a session that was minted by
+        // completing a second-factor challenge, otherwise legacy password-only privileged sessions are rejected.
+        if (state.HasPrivilegedRole && !session.TwoFactorVerifiedAtLogin)
         {
             await transaction.RollbackAsync(cancellationToken);
             return SessionUnauthorized;
@@ -279,6 +308,9 @@ internal sealed class SessionService(
         await databaseLock.AcquireAsync(SessionLocks.User(userId), cancellationToken);
         await RevokeAllForUserAsync(userId, LogoutAllReason, cancellationToken);
         await accessVersions.IncrementAsync(userId, cancellationToken);
+        audit.Add(new AuditEvent(
+            userId, AuditActions.LogoutAll, AuditResourceTypes.User, userId.ToString(), AuditOutcomes.Success));
+        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }
@@ -315,6 +347,11 @@ internal sealed class SessionService(
     {
         await RevokeFamilyAsync(sessionId, ReuseReason, now, CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
+        // The revocation is committed first so an audit failure can never nullify it.
+        await audit.TryWriteIndependentAsync(
+            new AuditEvent(
+                userId, AuditActions.RefreshTokenReuseDetected, AuditResourceTypes.Session, sessionId.ToString(), AuditOutcomes.Failure),
+            CancellationToken.None);
         logger.LogWarning(
             "Refresh token reuse detected; session family revoked. UserId={UserId} SessionId={SessionId} TokenId={TokenId}",
             userId, sessionId, tokenId);

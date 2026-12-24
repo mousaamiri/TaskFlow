@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Rbac.Commands;
@@ -13,7 +14,8 @@ public sealed record RevokeGrantCommand(Guid UserId, Guid GrantId) : ICommand;
 public sealed class RevokeGrantCommandHandler(
     IRbacStore store,
     IPrivilegedAssurance assurance,
-    ICurrentUser currentUser) : ICommandHandler<RevokeGrantCommand>
+    ICurrentUser currentUser,
+    IAuditLogWriter audit) : ICommandHandler<RevokeGrantCommand>
 {
     public async Task<Result> Handle(RevokeGrantCommand request, CancellationToken cancellationToken)
     {
@@ -24,11 +26,17 @@ public sealed class RevokeGrantCommandHandler(
 
         if (!await assurance.HasVerifiedStepUpAsync(actorId, cancellationToken))
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, request.UserId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("privileged.step_up_required", "Step-up verification is required for this operation.");
         }
 
         if (actorId == request.UserId)
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, actorId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("rbac.self_operation", "You cannot revoke your own grant.");
         }
 

@@ -5,7 +5,9 @@ using TaskFlow.API;
 using TaskFlow.API.Common;
 using TaskFlow.API.Middleware;
 using TaskFlow.Application;
+using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Rbac;
+using TaskFlow.Domain.Audit;
 using TaskFlow.Infrastructure;
 using TaskFlow.Infrastructure.Persistence;
 
@@ -71,6 +73,57 @@ if (bootstrapIndex >= 0)
     else
     {
         Console.Error.WriteLine($"Bootstrap failed: {result.Error!.Code} - {result.Error.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
+// Explicit one-time operator emergency recovery for an administrator who lost every second factor, for example:
+//   dotnet run --project src/TaskFlow.API -- --emergency-recovery-2fa operator@example.com --reason "lost device"
+// It runs only in the trusted operational environment, requires interactive confirmation, invalidates the old
+// authenticator and recovery codes, revokes every session and challenge, and prints a one-time re-enrollment
+// authorization to the operator console. It never issues a token or changes roles, password or active status.
+
+// Audit rows written outside an HTTP request carry the operator's own workstation identity as their trace. Only
+// the local operator name and machine name are used (never a secret); the value is sanitized and truncated to the
+// audit trace-id length so it can never overflow the column.
+static string BuildCliAuditTraceId()
+{
+    var identity = $"{Environment.UserName}@{Environment.MachineName}";
+    var sanitized = new string(identity.Select(character =>
+        char.IsLetterOrDigit(character) || character is '.' or '_' or '-' or '@' ? character : '_').ToArray());
+    var traceId = $"cli:{sanitized}";
+    return traceId.Length <= AuditLog.TraceIdMaxLength ? traceId : traceId[..AuditLog.TraceIdMaxLength];
+}
+
+var emergencyIndex = Array.IndexOf(args, "--emergency-recovery-2fa");
+if (emergencyIndex >= 0)
+{
+    var email = emergencyIndex + 1 < args.Length ? args[emergencyIndex + 1] : null;
+    var reasonIndex = Array.IndexOf(args, "--reason");
+    var reason = reasonIndex >= 0 && reasonIndex + 1 < args.Length ? args[reasonIndex + 1] : null;
+    using var scope = app.Services.CreateScope();
+    scope.ServiceProvider.GetRequiredService<ITraceContext>().SetAmbientTraceId(BuildCliAuditTraceId());
+    var emergency = scope.ServiceProvider.GetRequiredService<IEmergencyRecoveryService>();
+    var outcome = await emergency.ExecuteAsync(
+        email,
+        reason,
+        prompt =>
+        {
+            Console.Write(prompt);
+            var answer = Console.ReadLine();
+            return string.Equals(answer?.Trim(), "YES", StringComparison.Ordinal);
+        },
+        CancellationToken.None);
+    if (outcome.Succeeded)
+    {
+        Console.WriteLine("Emergency 2FA recovery completed. One-time re-enrollment authorization (shown once):");
+        Console.WriteLine(outcome.RecoveryAuthorization);
+    }
+    else
+    {
+        Console.Error.WriteLine($"Emergency recovery failed: {outcome.ErrorCode} - {outcome.ErrorMessage}");
         Environment.ExitCode = 1;
     }
 

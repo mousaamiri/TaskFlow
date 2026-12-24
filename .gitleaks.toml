@@ -1,0 +1,11 @@
+title = "TaskFlow gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented PEM placeholders in .env.example are not key material"
+regexTarget = "line"
+regexes = [
+  '''Jwt__SigningKeys__0__PrivateKeyPem=<-----BEGIN PRIVATE KEY-----\\n\.\.\.\\n-----END PRIVATE KEY----->''',
+]

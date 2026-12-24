@@ -15,6 +15,7 @@ internal sealed class RefreshSessionConfiguration : IEntityTypeConfiguration<Ref
         builder.Property(session => session.Id).ValueGeneratedNever();
 
         builder.Property(session => session.AccessVersionAtLogin).IsRequired();
+        builder.Property(session => session.TwoFactorVerifiedAtLogin).HasDefaultValue(false).IsRequired();
         builder.Property(session => session.CreatedAtUtc).IsRequired();
         builder.Property(session => session.ExpiresAtUtc).IsRequired();
         builder.Property(session => session.RevocationReason)

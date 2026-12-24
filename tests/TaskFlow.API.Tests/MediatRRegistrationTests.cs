@@ -17,6 +17,7 @@ using TaskFlow.Application.Projects.Queries.GetProjects;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Application.Rbac.Commands;
 using TaskFlow.Application.Rbac.Queries;
+using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Security;
 
 namespace TaskFlow.API.Tests;
@@ -44,7 +45,14 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IRequestHandler<GetProjectsQuery, Result<PagedResult<ProjectDto>>>>());
 
         Assert.NotNull(provider.GetService<IRequestHandler<Register, Result>>());
-        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result<SessionTokens>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<Login, Result<LoginOutcome>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<CompleteTwoFactorLogin, Result<SessionTokens>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<BeginTwoFactorEnrollment, Result<TwoFactorSetupResult>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ConfirmTwoFactorEnrollment, Result<EnrollmentCompleted>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<BeginTwoFactorSetup, Result<TwoFactorSetupResult>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<ConfirmTwoFactorSetup, Result<TwoFactorSetupConfirmation>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<RegenerateRecoveryCodes, Result<RecoveryCodesResult>>>());
+        Assert.NotNull(provider.GetService<IRequestHandler<DisableTwoFactor, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<RefreshSession, Result<SessionTokens>>>());
         Assert.NotNull(provider.GetService<IRequestHandler<LogoutSession, Result>>());
         Assert.NotNull(provider.GetService<IRequestHandler<LogoutAllSessions, Result>>());
@@ -75,8 +83,13 @@ public sealed class MediatRRegistrationTests(TaskFlowApiFactory factory)
         Assert.NotNull(provider.GetService<IPermissionService>());
         Assert.NotNull(provider.GetService<IRbacStore>());
         Assert.NotNull(provider.GetService<IPrivilegedAssurance>());
+        Assert.NotNull(provider.GetService<ITwoFactorService>());
+        Assert.NotNull(provider.GetService<IAuditLogWriter>());
+        Assert.NotNull(provider.GetService<IEmergencyRecoveryService>());
+        Assert.NotNull(provider.GetService<ISessionCleanupService>());
         Assert.NotNull(provider.GetService<IValidateOptions<JwtOptions>>());
         Assert.NotNull(provider.GetService<IValidateOptions<RefreshOptions>>());
+        Assert.NotNull(provider.GetService<IValidateOptions<SessionCleanupOptions>>());
         var jwtOptions = provider.GetRequiredService<IOptions<JwtOptions>>();
         Assert.Equal(JwtTestConfiguration.Issuer, jwtOptions.Value.Issuer);
         Assert.Equal(JwtTestConfiguration.Audience, jwtOptions.Value.Audience);

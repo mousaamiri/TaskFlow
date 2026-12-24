@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Rbac.Commands;
@@ -15,7 +16,8 @@ public sealed class RemoveRoleCommandHandler(
     IRbacStore store,
     IPermissionService permissions,
     IPrivilegedAssurance assurance,
-    ICurrentUser currentUser) : ICommandHandler<RemoveRoleCommand>
+    ICurrentUser currentUser,
+    IAuditLogWriter audit) : ICommandHandler<RemoveRoleCommand>
 {
     public async Task<Result> Handle(RemoveRoleCommand request, CancellationToken cancellationToken)
     {
@@ -26,6 +28,9 @@ public sealed class RemoveRoleCommandHandler(
 
         if (actorId == request.UserId)
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, actorId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("rbac.self_operation", "You cannot change your own roles.");
         }
 
@@ -55,11 +60,17 @@ public sealed class RemoveRoleCommandHandler(
                 cancellationToken);
             if (!decision.IsAllowed)
             {
+                await audit.TryWriteIndependentAsync(
+                    new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, request.UserId.ToString(), AuditOutcomes.Denied),
+                    cancellationToken);
                 return decision.Error!;
             }
 
             if (!await assurance.HasVerifiedStepUpAsync(actorId, cancellationToken))
             {
+                await audit.TryWriteIndependentAsync(
+                    new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, request.UserId.ToString(), AuditOutcomes.Denied),
+                    cancellationToken);
                 return Error.Forbidden(
                     "privileged.step_up_required",
                     "Step-up verification is required for this operation.");

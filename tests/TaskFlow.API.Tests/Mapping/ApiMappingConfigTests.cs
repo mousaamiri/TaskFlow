@@ -206,6 +206,7 @@ public class ApiMappingConfigTests
         Assert.Equal("signed-token", response.AccessToken);
         Assert.Equal("Bearer", response.TokenType);
         Assert.Equal(token.ExpiresAtUtc, response.ExpiresAtUtc);
+        Assert.Equal("authenticated", response.Status);
     }
 
     [Fact]

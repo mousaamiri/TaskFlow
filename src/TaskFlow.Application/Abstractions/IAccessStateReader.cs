@@ -5,7 +5,12 @@ namespace TaskFlow.Application.Abstractions;
 /// Only the fields required to accept or reject an access token are projected; no secrets or full identity
 /// records are loaded.
 /// </summary>
-public sealed record UserAccessState(Guid UserId, long AccessVersion, bool IsActive, bool IsEmailConfirmed);
+public sealed record UserAccessState(
+    Guid UserId,
+    long AccessVersion,
+    bool IsActive,
+    bool IsEmailConfirmed,
+    bool HasPrivilegedRole);
 
 /// <summary>
 /// Combined live view of an account and its session used to validate a protected request in one query.
@@ -19,7 +24,9 @@ public sealed record UserSessionAccessState(
     Guid SessionUserId,
     long SessionAccessVersionAtLogin,
     bool SessionRevoked,
-    DateTimeOffset SessionExpiresAtUtc);
+    DateTimeOffset SessionExpiresAtUtc,
+    bool SessionTwoFactorVerified,
+    bool HasPrivilegedRole);
 
 /// <summary>
 /// Reads the current authoritative access state for one user on every protected request. It must never be

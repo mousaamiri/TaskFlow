@@ -1,0 +1,190 @@
+@baseUrl = http://localhost:5025
+
+# Fill these with your own demo values. Never commit real tokens, passwords, secrets, TOTP codes or
+# recovery codes.
+@userEmail = test@example.com
+@userPassword = <user-password>
+@adminEmail = admin@example.com
+@adminPassword = <admin-password>
+@targetUserId = <target-user-guid>
+
+# Placeholders only — paste values you obtained locally. Never commit real JWTs, cookies or secrets.
+@csrfToken = <paste-csrfToken-from-GET-/api/auth/csrf>
+@accessToken = <paste-accessToken-from-login-or-2fa-completion>
+@refreshCookie = <paste-__Secure-tf_refresh-cookie-value-from-login>
+@challengeToken = <paste-challengeToken-from-login-response>
+@recoveryAuthorization = <paste-one-time-authorization-from-emergency-CLI>
+@totpCode = <totp-code>
+@recoveryCode = <recovery-code>
+
+# Phase 10 — Identity hardening: TOTP, recovery codes, mandatory admin 2FA, deactivation and audit.
+# Sanitized: no real tokens, passwords, cookies, TOTP codes, recovery codes or secrets.
+#
+# Prerequisites:
+# 1. API runs in Development with a valid RS256 signing key and a migrated database
+#    (migration AddPhase10IdentityHardening applied).
+# 2. A confirmed, active normal user exists; an Admin/SuperAdmin exists for the admin flows.
+# 3. Every cookie-based POST (login, login/2fa, 2fa/enroll/*, refresh, logout) requires the
+#    anti-forgery header "X-CSRF-TOKEN" whose value comes from GET /api/auth/csrf.
+# 4. Bearer endpoints (2fa/setup, 2fa/confirm, 2fa/recovery-codes/regenerate, 2fa/disable and the
+#    /api/admin/* endpoints) authenticate with "Authorization: Bearer" and re-verify the password in
+#    the body; they do NOT use the anti-forgery header.
+# 5. A login that returns "requiresTwoFactor" or "requiresEnrollment" issues NO access token, refresh
+#    cookie or session. Only completing the challenge issues a session.
+# 6. The challenge token is opaque and short-lived (5 min); it is never accepted as a Bearer token.
+#
+# Read-only SQL inspection (never select hashes, keys or secrets in shared output):
+#   SELECT Id, UserId, Purpose, ExpiresAtUtc, ConsumedAtUtc, Attempts, MaxAttempts FROM TwoFactorChallenges ORDER BY CreatedAtUtc DESC;
+#   SELECT Id, ActorId, Action, ResourceType, ResourceId, Outcome, OccurredAtUtc FROM AuditLogs ORDER BY OccurredAtUtc DESC;
+#   SELECT Id, UserId, ExpiresAtUtc, RevokedAtUtc, RevocationReason, TwoFactorVerifiedAtLogin FROM RefreshSessions ORDER BY CreatedAtUtc DESC;
+
+### 1) Get an anti-forgery token (200, body { csrfToken }). Copy csrfToken into {{csrfToken}}.
+###    This response also sets the __Secure-tf_csrf cookie; keep it with the client cookie jar.
+GET {{baseUrl}}/api/auth/csrf
+
+### 2) Password-only login for a normal user without 2FA (200, status "authenticated").
+###    Capture the Set-Cookie: __Secure-tf_refresh=... value into {{refreshCookie}} and the
+###    accessToken into {{accessToken}}.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "email": "{{userEmail}}",
+  "password": "{{userPassword}}"
+}
+
+### 3) Login for an account with 2FA (200, status "requiresTwoFactor", NO session/cookie).
+###    Copy challengeToken into {{challengeToken}}.
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+### 4) Complete the 2FA login challenge with a TOTP code (200, status "authenticated").
+###    Capture accessToken into {{accessToken}} and the refresh cookie into {{refreshCookie}}.
+POST {{baseUrl}}/api/auth/login/2fa
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "challengeToken": "{{challengeToken}}",
+  "code": "{{totpCode}}"
+}
+
+### 5) Complete the 2FA login challenge with a one-time recovery code (200, status "authenticated").
+###    A consumed recovery code rotates the security stamp, bumps AccessVersion and revokes prior sessions.
+POST {{baseUrl}}/api/auth/login/2fa
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "challengeToken": "{{challengeToken}}",
+  "code": "{{recoveryCode}}"
+}
+
+### 6) Mandatory enrollment for a privileged account without 2FA.
+###    Step 6a: login (above) returned status "requiresEnrollment" + challengeToken.
+###    Step 6b: begin enrollment -> 200 { sharedKey, authenticatorUri }.
+###    Add the shared key to a standard authenticator app; never paste it into a chat or log.
+POST {{baseUrl}}/api/auth/2fa/enroll/begin
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "challengeToken": "{{challengeToken}}"
+}
+
+### 6c) Confirm enrollment with the first TOTP code (200, accessToken + recoveryCodes + refresh cookie).
+###     Recovery codes are shown once; store them offline. Do not commit them.
+POST {{baseUrl}}/api/auth/2fa/enroll/confirm
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "challengeToken": "{{challengeToken}}",
+  "code": "{{totpCode}}"
+}
+
+### 6d) Enrollment after an emergency CLI reset requires the one-time authorization (30 min).
+POST {{baseUrl}}/api/auth/2fa/enroll/begin
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "challengeToken": "{{challengeToken}}",
+  "recoveryAuthorization": "{{recoveryAuthorization}}"
+}
+
+### 7) Optional 2FA setup for an already signed-in user (Bearer + password in body, no CSRF header).
+###    200 { sharedKey, authenticatorUri }; 409 twofactor.already_enabled if already enabled.
+POST {{baseUrl}}/api/auth/2fa/setup
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "password": "{{userPassword}}"
+}
+
+### 8) Confirm optional setup (Bearer + password + code) -> 200 { recoveryCodes }.
+POST {{baseUrl}}/api/auth/2fa/confirm
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "password": "{{userPassword}}",
+  "code": "{{totpCode}}"
+}
+
+### 9) Regenerate recovery codes (Bearer + password) -> 200 { recoveryCodes }.
+###    Replaces the whole previous set and rotates the security stamp.
+POST {{baseUrl}}/api/auth/2fa/recovery-codes/regenerate
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "password": "{{userPassword}}"
+}
+
+### 10) Disable 2FA for a non-mandatory account (Bearer + password + code) -> 204.
+###     For a mandatory Admin/SuperAdmin this returns 403 twofactor.mandatory.
+POST {{baseUrl}}/api/auth/2fa/disable
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "password": "{{userPassword}}",
+  "code": "{{totpCode}}"
+}
+
+### 11) Deactivate a target account (Bearer, requires Users.Manage) -> 204.
+###     Bumps AccessVersion, rotates SecurityStamp, revokes all sessions/challenges atomically.
+POST {{baseUrl}}/api/admin/users/{{targetUserId}}/deactivate
+Authorization: Bearer {{accessToken}}
+
+### 12) A previously valid access token of the deactivated account is now rejected -> 401.
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{accessToken}}
+
+### 13) A previously valid refresh cookie of the deactivated account is now rejected -> 401.
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}
+
+### 14) Reactivate the target account (Bearer, requires Users.Manage) -> 204.
+###     Re-activation never revives an old session or challenge; the user must log in again.
+POST {{baseUrl}}/api/admin/users/{{targetUserId}}/reactivate
+Authorization: Bearer {{accessToken}}
+
+### 15) After reactivation the old refresh cookie still fails -> 401.
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}
+
+### 16) Self-deactivation is forbidden for the actor -> 403 account.self_deactivation.
+POST {{baseUrl}}/api/admin/users/{{targetUserId}}/deactivate
+Authorization: Bearer {{accessToken}}
