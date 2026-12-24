@@ -222,6 +222,18 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 - **محدودیت‌ها:** هیچ job پاک‌سازی پس‌زمینه‌ای اضافه نشد؛ کلاینت باید refresh را single-flight کند؛ پاسخ گم‌شده پس از چرخش موفق، retry بعدی را به reuse و ورود مجدد می‌کشد؛ ابطال در زمان پذیرش درخواست است نه لغو درخواست‌های در حال اجرا.
 - جزئیات، ماتریس، نمودارها و پرسش‌های مربی در [تحویلی‌های فاز ۹](phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳](adr/0013-refresh-token-rotation-and-sessions.md).
 
+### وضعیت پیاده‌سازی فاز ۱۰ (سخت‌سازی هویت: 2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)
+
+- **ورود دومرحله‌ای:** `POST /api/auth/login` برای حساب بدون 2FA قرارداد فاز ۰۹ را حفظ می‌کند (`status: "authenticated"`)؛ برای حساب دارای 2FA یا مدیر فاقد عامل هیچ access/refresh/cookie/نشستی صادر نمی‌کند و فقط یک `TwoFactorChallenge` کوتاه‌عمر (۵ دقیقه، حداکثر ۵ تلاش) با `status: "requiresTwoFactor"` یا `"requiresEnrollment"` می‌دهد. تکمیل با `POST /api/auth/login/2fa` (TOTP یا recovery code) انجام می‌شود؛ challenge هرگز Bearer نیست.
+- **TOTP و Recovery:** روی `AuthenticatorTokenProvider` و API استاندارد Identity (`VerifyTwoFactorTokenAsync`، `GenerateNewTwoFactorRecoveryCodesAsync`، `RedeemTwoFactorRecoveryCodeAsync`)؛ حلقهٔ ۵ digest آخرین کدهای پذیرفته‌شده (`LastAcceptedTwoFactorCodeHashes`) که هر تکرار عضو حلقه را بی‌قید زمان رد می‌کند (پنجرهٔ ۹۰ ثانیه فقط برای ستون قدیمی تک‌هش)؛ کلید در انتظار تأیید ۱۵ دقیقه با `IDataProtector`؛ مصرف recovery code چرخش stamp + `AccessVersion + 1` + ابطال همهٔ نشست‌ها/challengeها.
+- **سیاست مدیران:** `TwoFactorPolicy.IsMandatory` از نقش‌های زندهٔ پایگاه‌داده: `SuperAdmin`/`Admin` اجباری، سایر نقش‌ها (از جمله `ProjectManager`) اختیاری. `IPrivilegedAssurance` پیاده‌سازی `SessionTwoFactorAssurance` است: نشست ممتاز باید `TwoFactorVerifiedAtLogin` داشته باشد؛ نشست‌های ممتاز v0.9.0 بدون اثبات 2FA در access و refresh رد می‌شوند.
+- **غیرفعال‌سازی/فعال‌سازی:** `POST /api/admin/users/{userId}/deactivate` و `/reactivate` با `[RequiresPermission(Users.Manage)]`، `RbacRules.CanManageTarget`، منع self-operation و step-up برای هدف ممتاز؛ `AccountStatusService.SetActiveAsync` در یک تراکنش `AccessVersion + 1`، چرخش `SecurityStamp`، ابطال همهٔ نشست‌ها و مصرف challengeهای باز را انجام می‌دهد؛ idempotent؛ محافظت از آخرین SuperAdmin با قفل `TaskFlow:SuperAdmin`.
+- **Audit:** جدول `AuditLogs` (`Id, ActorId?, Action, ResourceType, ResourceId, Outcome, OccurredAtUtc, TraceId`) با واژگان ثابت `AuditActions`؛ `AuditLogSaveChangesInterceptor` + trigger `TR_AuditLogs_AppendOnly` (INSTEAD OF UPDATE/DELETE) فقط‌افزودنی؛ موفق هم‌تراکنش (fail-closed)، ردشده مستقل.
+- **پاک‌سازی نشست:** `SessionCleanupOptions` (`Enabled=true`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) + `SessionCleanupHostedService` (`BackgroundService`) نشست‌های منقضی‌شده پس از پایان retention را دسته‌ای حذف می‌کند؛ نشست فعال، Audit و کاربران دست‌نخورده می‌مانند.
+- **بازیابی اضطراری:** فقط CLI (`--emergency-recovery-2fa <email> --reason <text>`) با تأیید تعاملی، هویت اپراتور از OS، بدون endpoint HTTP؛ مجوز ثبت مجدد یک‌بارمصرف ۳۰ دقیقه‌ای.
+- **محدودیت‌ها:** Frontend واقعی طبق DECISION 01 خارج از دامنه است؛ CI وجود ندارد (`CI — NOT RUN`)؛ `v0.10.0` منتشر نشد.
+- جزئیات، ماتریس گذار وضعیت، ۴۰ مورد مستند و ۱۱ دمو در [تحویلی‌های فاز ۱۰](phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](adr/0014-phase10-identity-hardening.md) و [ماتریس ردیابی فاز ۱۰](phase10-traceability.fa.md).
+
 ## ۹. برنامهٔ اجرا و پذیرش
 
 هر مرحله باید با نمایش قابلیت، مرور کد، توضیح تصمیم و نمایش حداقل یک شکست کنترل‌شده تمام شود. تست هم‌زمان با توسعه آغاز می‌شود، نه در فاز ۱۱.
@@ -242,6 +254,8 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 | ۱۲ | Docker، CI، راهنمای عملیات، rollout و دموی نهایی | پیکربندی ناقص startup را متوقف می‌کند |
 
 **وضعیت فاز ۰۹:** پیاده‌سازی شد — خانوادهٔ نشست، Refresh Token چرخشی یک‌بارمصرف، تشخیص reuse، claim `sid`، cookie امن + CSRF، logout/logout-all و ماتریس ابطال (reset/غیرفعال‌سازی/تغییر دسترسی). شاهد منفی: مصرف مجدد توکن مصرف‌شده و رقابت دو refresh هم‌زمان، هر دو خانواده را باطل می‌کنند. جزئیات در [تحویلی‌های فاز ۹](phase09-deliverables.fa.md).
+
+**وضعیت فاز ۱۰:** پیاده‌سازی شد — TOTP و Recovery Code با Identity، challenge کوتاه‌عمر و یک‌بارمصرف، الزام 2FA برای `Admin`/`SuperAdmin`، Audit فقط‌افزودنی، غیرفعال‌سازی/فعال‌سازی حساب با ابطال همهٔ نشست‌ها/challengeها، بازیابی اضطراری CLI و Cleanup پس‌زمینهٔ نشست‌ها. شاهد منفی: حساب غیرفعال حتی با JWT و refresh معتبر قبلی رد می‌شود. جزئیات در [تحویلی‌های فاز ۱۰](phase10-deliverables.fa.md).
 
 **تحویل دقیق فاز ۱:** آدرس repository و تاریخچهٔ معنادار، README قابل اجرای clean checkout، نمودار وابستگی و ERD اولیه، تصویر Swagger و مجموعهٔ درخواست‌های پاک‌سازی‌شده، نتیجهٔ تست‌ها و توضیح یک‌صفحه‌ای مسیر درخواست و وابستگی‌ها. اجرای واقعی ایجاد، دریافت، فهرست، ویرایش و حذف روی schema ساخته‌شده با migration ضروری است.
 

@@ -442,6 +442,41 @@ reuse، رقابت دو refresh، logout/logout-all، CSRF، ویژگی‌های
 هستند. نتیجهٔ دقیق و تعداد تست‌های فاز ۹ در گزارش نهایی ثبت می‌شود؛ برای جزئیات به
 [تحویلی‌های فاز ۹](docs/phase09-deliverables.fa.md) مراجعه کنید.
 
+## فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)
+
+فاز ۱۰ ورود دومرحله‌ای با TOTP، کدهای بازیابی یک‌بارمصرف، الزام 2FA برای `Admin`/`SuperAdmin`،
+Audit امنیتی فقط‌افزودنی، غیرفعال‌سازی/فعال‌سازی حساب، بازیابی اضطراری CLI و پاک‌سازی پس‌زمینهٔ
+نشست‌های منقضی را اضافه می‌کند. `POST /api/auth/login` برای حساب بدون 2FA قرارداد فاز ۰۹ را حفظ می‌کند و
+برای حساب دارای 2FA یا مدیر فاقد عامل فقط یک challenge کوتاه‌عمر می‌دهد (بدون access/refresh/cookie).
+حساب غیرفعال حتی با نشست قبلی رد می‌شود.
+
+- **Migration‌ها:** `20261223115911_AddPhase10IdentityHardening` (جدول‌های `AuditLogs` و
+  `TwoFactorChallenges`، ستون‌های `AspNetUsers`، `RefreshSessions.TwoFactorVerifiedAtLogin` و trigger
+  `TR_AuditLogs_AppendOnly`).
+  `20261223150827_AddPhase10ReplayRing` ستون `AspNetUsers.LastAcceptedTwoFactorCodeHashes` (`nvarchar(324)`) را برای تشخیص replay کد TOTP اضافه می‌کند.
+- **Endpointها:** `POST /api/auth/login/2fa`، `POST /api/auth/2fa/enroll/begin`،
+  `POST /api/auth/2fa/enroll/confirm`، `POST /api/auth/2fa/setup`، `POST /api/auth/2fa/confirm`،
+  `POST /api/auth/2fa/recovery-codes/regenerate`، `POST /api/auth/2fa/disable`،
+  `POST /api/admin/users/{userId}/deactivate` و `POST /api/admin/users/{userId}/reactivate`.
+- **تنظیمات غیرحساس:** بخش `SessionCleanup` (`Enabled=true`, `RetentionDays=30`, `IntervalHours=24`,
+  `BatchSize=500`) و `DataProtection:KeysPath`.
+- **آزمون‌ها:** `TwoFactorChallengeTests`/`AuditLogTests` (Domain)، `TwoFactorPolicyTests`/`TwoFactorValidatorTests`/
+  `DeactivateAccountCommandHandlerTests`/`ReactivateAccountCommandHandlerTests` (Application)،
+  `Phase10*ApiTests` و `SessionCleanupTests` (API/سرتاسری).
+- **نتیجهٔ نهایی آزمون‌ها (پس از اصلاحات پایانی):** **۸۷۶** تست موفق (Domain 143، Application 350، API 383)،
+  بدون شکست یا Skip. Baseline پیشین (۷۲۳ پایان فاز ۰۹ و ۸۳۲ اسنپ‌شات میانی فاز ۱۰) با این عدد جایگزین می‌شود؛
+  عدد ۶۴۵ مربوط به فاز ۸ است.
+- **Audit و کدهای خطای جدید:** `auth.login.succeeded` روی مسیر دومرحله‌ای، `auth.login.failed` برای حساب ناشناس/غیرفعال، `auth.account.locked`، `authorization.denied` برای ردهای ممتاز و `500 auth.identity_write_failed` / `emergency.identity_write_failed` در صورت شکست `IdentityResult`. شاهد: `Phase10AuditCoverageApiTests`.
+- **بازیابی اضطراری مدیر (فقط CLI):**
+  `dotnet run --project src/TaskFlow.API -- --emergency-recovery-2fa <email> --reason "<text>"`.
+- **محدودیت‌ها:** Frontend واقعی طبق تصمیم مالک پروژه (DECISION 01) خارج از دامنه است؛ CI وجود ندارد
+  (`CI — NOT RUN`)؛ `v0.10.0` منتشر نشد.
+
+جزئیات کامل (۴۰ مورد مستند و ۱۱ دمو)، قراردادهای کلاینت آینده و ماتریس گذار وضعیت در
+[تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴](docs/adr/0014-phase10-identity-hardening.md)
+و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md) آمده است. مجموعهٔ درخواست‌ها:
+[phase10-identity-hardening.http](docs/requests/phase10-identity-hardening.http).
+
 ## معماری و شواهد
 
 - [تحویلی‌های فاز ۰۹ — چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳ — چرخش Refresh Token، خانوادهٔ نشست و مدیریت نشست](docs/adr/0013-refresh-token-rotation-and-sessions.md)
