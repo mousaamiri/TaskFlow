@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۱۰: سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)
+
 [فاز ۹: چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md)
 
 [فاز ۸: جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md)
@@ -488,6 +490,7 @@ Audit امنیتی فقط‌افزودنی، غیرفعال‌سازی/فعال�
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴ — سخت‌سازی هویت](docs/adr/0014-phase10-identity-hardening.md) و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md)
 - [تحویلی‌های فاز ۰۹ — چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳ — چرخش Refresh Token، خانوادهٔ نشست و مدیریت نشست](docs/adr/0013-refresh-token-rotation-and-sessions.md)
 - [تحویلی‌های فاز ۰۸ — جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md) و [تصمیم ۰۰۱۲ — نسخه‌بندی دسترسی و اعتبارسنجی فوری تازگی JWT](docs/adr/0012-access-versioning-and-jwt-freshness.md)
 - [تصمیم ۰۰۱۱ — پذیرش Mapster برای نگاشت صریح اشیاء](docs/adr/0011-adopt-mapster-for-explicit-object-mapping.md)
