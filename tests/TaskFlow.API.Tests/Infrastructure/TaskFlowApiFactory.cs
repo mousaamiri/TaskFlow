@@ -64,29 +64,20 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
     {
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaskFlowDbContext>();
-        await db.Database.OpenConnectionAsync();
-        try
+        TestDatabaseGuard.ValidateDatabase(db.Database.GetDbConnection().Database);
+        if (await db.Database.CanConnectAsync() && await HasStaleMigrationHistoryAsync(db))
         {
-            var connection = db.Database.GetDbConnection();
-            TestDatabaseGuard.ValidateDatabase(connection.Database);
-            if (await HasStaleMigrationHistoryAsync(db))
-            {
-                throw new InvalidOperationException(
-                    "TaskFlow_Tests contains migration history that no longer matches the code " +
-                    "(for example after a migration was regenerated). Drop and recreate TaskFlow_Tests, then rerun the tests.");
-            }
+            throw new InvalidOperationException(
+                "TaskFlow_Tests contains migration history that no longer matches the code " +
+                "(for example after a migration was regenerated). Drop and recreate TaskFlow_Tests, then rerun the tests.");
+        }
 
-            await db.Database.MigrateAsync();
-            TestDatabaseGuard.ValidateDatabase(connection.Database);
-            await db.TaskItems.ExecuteDeleteAsync();
-            await db.ProjectMembers.ExecuteDeleteAsync();
-            await db.Projects.ExecuteDeleteAsync();
-            await ResetRbacDefaultsAsync(db);
-        }
-        finally
-        {
-            await db.Database.CloseConnectionAsync();
-        }
+        await db.Database.MigrateAsync();
+        TestDatabaseGuard.ValidateDatabase(db.Database.GetDbConnection().Database);
+        await db.TaskItems.ExecuteDeleteAsync();
+        await db.ProjectMembers.ExecuteDeleteAsync();
+        await db.Projects.ExecuteDeleteAsync();
+        await ResetRbacDefaultsAsync(db);
     }
 
     /// <summary>
