@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Rbac;
+using TaskFlow.Domain.Audit;
+using TaskFlow.Domain.Identity;
 using TaskFlow.Domain.Projects;
 using TaskFlow.Domain.Rbac;
 using TaskFlow.Domain.Sessions;
@@ -29,6 +31,16 @@ public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> option
 
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<TwoFactorChallenge> TwoFactorChallenges => Set<TwoFactorChallenge>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.AddInterceptors(new AuditLogSaveChangesInterceptor());
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -37,6 +49,15 @@ public sealed class TaskFlowDbContext(DbContextOptions<TaskFlowDbContext> option
         modelBuilder.Entity<ApplicationUser>().Property(x => x.AccessVersion)
             .HasDefaultValue(ApplicationUser.InitialAccessVersion)
             .IsRequired();
+        modelBuilder.Entity<ApplicationUser>(user =>
+        {
+            user.Property(x => x.PendingAuthenticatorKey)
+                .HasMaxLength(ApplicationUser.PendingAuthenticatorKeyMaxLength);
+            user.Property(x => x.LastAcceptedTwoFactorCodeHash).HasMaxLength(32);
+            user.Property(x => x.LastAcceptedTwoFactorCodeHashes)
+                .HasMaxLength(ApplicationUser.ReplayRingMaxLength);
+            user.Property(x => x.TwoFactorRecoveryAuthorizationHash).HasMaxLength(32);
+        });
         modelBuilder.Entity<UserProfile>(profile =>
         {
             profile.ToTable("UserProfiles");
