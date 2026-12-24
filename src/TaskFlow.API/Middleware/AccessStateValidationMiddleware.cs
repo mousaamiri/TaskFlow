@@ -41,7 +41,8 @@ internal sealed class AccessStateValidationMiddleware(RequestDelegate next)
                 || state.SessionUserId != userId
                 || state.SessionRevoked
                 || state.SessionExpiresAtUtc <= timeProvider.GetUtcNow()
-                || state.SessionAccessVersionAtLogin != tokenVersion)
+                || state.SessionAccessVersionAtLogin != tokenVersion
+                || (state.HasPrivilegedRole && !state.SessionTwoFactorVerified))
             {
                 Reject(context);
                 return;

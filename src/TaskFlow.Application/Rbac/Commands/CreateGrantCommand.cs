@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Rbac.Commands;
@@ -19,7 +20,8 @@ public sealed class CreateGrantCommandHandler(
     IPrivilegedAssurance assurance,
     ICurrentUser currentUser,
     TimeProvider timeProvider,
-    RbacOptions options) : ICommandHandler<CreateGrantCommand, GrantDto>
+    RbacOptions options,
+    IAuditLogWriter audit) : ICommandHandler<CreateGrantCommand, GrantDto>
 {
     public async Task<Result<GrantDto>> Handle(CreateGrantCommand request, CancellationToken cancellationToken)
     {
@@ -30,11 +32,17 @@ public sealed class CreateGrantCommandHandler(
 
         if (!await assurance.HasVerifiedStepUpAsync(actorId, cancellationToken))
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, request.UserId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("privileged.step_up_required", "Step-up verification is required for this operation.");
         }
 
         if (actorId == request.UserId)
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.User, actorId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("rbac.self_operation", "You cannot grant permissions to yourself.");
         }
 

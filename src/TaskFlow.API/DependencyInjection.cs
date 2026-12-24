@@ -63,6 +63,7 @@ public static class DependencyInjection
             options.AddOperationTransformer<ProjectConcurrencyOpenApiTransformer>();
             options.AddDocumentTransformer<RefreshSessionOpenApiTransformer>();
             options.AddOperationTransformer<RefreshSessionOpenApiTransformer>();
+            options.AddOperationTransformer<TwoFactorOpenApiTransformer>();
         });
         services.AddSingleton(TimeProvider.System);
 

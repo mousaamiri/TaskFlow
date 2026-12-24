@@ -53,7 +53,7 @@ internal static class AuthTestDriver
         return (body.CsrfToken, cookie);
     }
 
-    public static async Task<AuthSession> LoginAsync(HttpClient client, ApplicationUser user)
+    public static async Task<AuthSession> LoginAsync(HttpClient client, ApplicationUser user, bool expectTwoFactor = false)
     {
         var (csrfToken, csrfCookie) = await GetCsrfAsync(client);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
@@ -63,11 +63,63 @@ internal static class AuthTestDriver
         request.Headers.Add("X-CSRF-TOKEN", csrfToken);
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<LoginResponse>();
-        Assert.NotNull(body);
-        var refresh = ExtractCookie(response, RefreshCookieName);
+        var raw = await response.Content.ReadAsStringAsync();
+        using var document = System.Text.Json.JsonDocument.Parse(raw);
+        Assert.True(
+            document.RootElement.TryGetProperty("status", out var statusElement),
+            "The login response is missing the status field.");
+        var status = statusElement.GetString();
+        string accessToken;
+        string? refresh;
+        DateTimeOffset expiresAt;
+        if (string.Equals(status, "authenticated", StringComparison.Ordinal))
+        {
+            Assert.False(
+                expectTwoFactor,
+                "A privileged account must not receive an authenticated session before completing the second factor.");
+            accessToken = document.RootElement.GetProperty("accessToken").GetString()!;
+            refresh = ExtractCookie(response, RefreshCookieName);
+            Assert.True(
+                document.RootElement.TryGetProperty("expiresAtUtc", out var expiresElement),
+                "The login response is missing expiresAtUtc.");
+            expiresAt = expiresElement.GetDateTimeOffset();
+        }
+        else
+        {
+            Assert.Equal("requiresTwoFactor", status);
+            Assert.False(
+                document.RootElement.TryGetProperty("accessToken", out var prematureToken)
+                    && prematureToken.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrEmpty(prematureToken.GetString()),
+                "The two-factor challenge response must not carry an access token.");
+            Assert.True(
+                TestUsers.TryGetAuthenticatorKey(user.Id, out var authenticatorKey),
+                "The user has no cached authenticator key; create privileged test users through TestUsers.CreateAsync.");
+            var challengeToken = document.RootElement.GetProperty("challengeToken").GetString();
+            using var complete = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login/2fa")
+            {
+                Content = JsonContent.Create(new
+                {
+                    challengeToken,
+                    code = TotpHelper.Compute(authenticatorKey, DateTimeOffset.UtcNow),
+                }),
+            };
+            complete.Headers.Add("X-CSRF-TOKEN", csrfToken);
+            using var completed = await client.SendAsync(complete);
+            Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+            var body = await completed.Content.ReadFromJsonAsync<LoginResponse>();
+            Assert.NotNull(body);
+            accessToken = body.AccessToken;
+            // The refresh cookie is issued by the response that actually creates the session, which for a
+            // two-factor login is the completion response, not the challenge response.
+            refresh = ExtractCookie(completed, RefreshCookieName);
+            // The access-token expiry also comes from the completion response; the challenge response's
+            // expiresAtUtc is the short-lived challenge expiry, not the session's expiry.
+            expiresAt = body.ExpiresAtUtc;
+        }
+
         Assert.False(string.IsNullOrEmpty(refresh));
-        return new AuthSession(body.AccessToken, refresh, csrfToken, csrfCookie, body.ExpiresAtUtc);
+        return new AuthSession(accessToken, refresh, csrfToken, csrfCookie, expiresAt);
     }
 
     public static HttpRequestMessage RefreshRequest(string refreshCookie, string csrfCookie, string csrfToken)

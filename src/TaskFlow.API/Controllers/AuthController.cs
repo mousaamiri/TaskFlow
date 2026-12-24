@@ -10,6 +10,7 @@ using TaskFlow.API.Contracts;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Contracts;
 
 namespace TaskFlow.API.Controllers;
 
@@ -44,6 +45,7 @@ public sealed class AuthController(
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(TwoFactorChallengeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
     public async Task<IActionResult> Login(Login request, CancellationToken cancellationToken)
@@ -54,9 +56,223 @@ public sealed class AuthController(
             return ApiProblem.FromError(result.Error!, HttpContext);
         }
 
-        var session = result.Value;
-        cookies.Append(Response, session.RefreshToken, session.RefreshExpiresAtUtc);
-        return Ok(mapper.Map<LoginResponse>(session.AccessToken));
+        return result.Value switch
+        {
+            AuthenticatedLogin authenticated => IssueSession(authenticated.Session),
+            TwoFactorChallengeIssued challenge => Ok(mapper.Map<TwoFactorChallengeResponse>(challenge)),
+            _ => throw new InvalidOperationException("Unexpected login outcome."),
+        };
+    }
+
+    [HttpPost("login/2fa")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    public async Task<IActionResult> CompleteTwoFactorLogin(
+        TwoFactorChallengeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new CompleteTwoFactorLogin
+            {
+                ChallengeToken = request.ChallengeToken ?? string.Empty,
+                Code = request.Code ?? string.Empty,
+            },
+            cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return ApiProblem.FromError(result.Error!, HttpContext);
+        }
+
+        return IssueSession(result.Value);
+    }
+
+    [HttpPost("2fa/enroll/begin")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [ProducesResponseType(typeof(TwoFactorSetupResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    public async Task<IActionResult> BeginTwoFactorEnrollment(
+        BeginTwoFactorEnrollmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new BeginTwoFactorEnrollment
+            {
+                ChallengeToken = request.ChallengeToken ?? string.Empty,
+                RecoveryAuthorization = request.RecoveryAuthorization,
+            },
+            cancellationToken);
+        return result.IsSuccess
+            ? Ok(mapper.Map<TwoFactorSetupResponse>(result.Value))
+            : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    [HttpPost("2fa/enroll/confirm")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [ProducesResponseType(typeof(TwoFactorEnrollmentResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    public async Task<IActionResult> ConfirmTwoFactorEnrollment(
+        TwoFactorChallengeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new ConfirmTwoFactorEnrollment
+            {
+                ChallengeToken = request.ChallengeToken ?? string.Empty,
+                Code = request.Code ?? string.Empty,
+            },
+            cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return ApiProblem.FromError(result.Error!, HttpContext);
+        }
+
+        var completed = result.Value;
+        cookies.Append(Response, completed.Session.RefreshToken, completed.Session.RefreshExpiresAtUtc);
+        return Ok(mapper.Map<TwoFactorEnrollmentResponse>(completed));
+    }
+
+    /// <summary>
+    /// Starts optional authenticator setup for the signed-in user. Bearer-authenticated; re-authentication
+    /// with the password in the body is required and no cookie is used.
+    /// </summary>
+    [HttpPost("2fa/setup")]
+    [Authorize]
+    [ProducesResponseType(typeof(TwoFactorSetupResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> BeginTwoFactorSetup(
+        BeginTwoFactorSetupRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId;
+        if (userId is null)
+        {
+            Response.Headers["WWW-Authenticate"] = "Bearer";
+            return ApiProblem.FromError(
+                Error.Unauthorized("auth.unauthorized", "Authentication is required."), HttpContext);
+        }
+
+        var result = await sender.Send(
+            new BeginTwoFactorSetup
+            {
+                UserId = userId.Value,
+                Password = request.Password ?? string.Empty,
+            },
+            cancellationToken);
+        return result.IsSuccess
+            ? Ok(mapper.Map<TwoFactorSetupResponse>(result.Value))
+            : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    /// <summary>
+    /// Confirms authenticator setup and returns the one-time recovery codes. Bearer-authenticated;
+    /// re-authentication with the password in the body is required and no cookie is used.
+    /// </summary>
+    [HttpPost("2fa/confirm")]
+    [Authorize]
+    [ProducesResponseType(typeof(RecoveryCodesResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> ConfirmTwoFactorSetup(
+        ConfirmTwoFactorSetupRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId;
+        if (userId is null)
+        {
+            Response.Headers["WWW-Authenticate"] = "Bearer";
+            return ApiProblem.FromError(
+                Error.Unauthorized("auth.unauthorized", "Authentication is required."), HttpContext);
+        }
+
+        var result = await sender.Send(
+            new ConfirmTwoFactorSetup
+            {
+                UserId = userId.Value,
+                Password = request.Password ?? string.Empty,
+                Code = request.Code ?? string.Empty,
+            },
+            cancellationToken);
+        return result.IsSuccess
+            ? Ok(mapper.Map<RecoveryCodesResponse>(result.Value))
+            : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    /// <summary>
+    /// Replaces the recovery codes for the signed-in user. Bearer-authenticated; re-authentication with the
+    /// password in the body is required and no cookie is used.
+    /// </summary>
+    [HttpPost("2fa/recovery-codes/regenerate")]
+    [Authorize]
+    [ProducesResponseType(typeof(RecoveryCodesResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> RegenerateRecoveryCodes(
+        RegenerateRecoveryCodesRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId;
+        if (userId is null)
+        {
+            Response.Headers["WWW-Authenticate"] = "Bearer";
+            return ApiProblem.FromError(
+                Error.Unauthorized("auth.unauthorized", "Authentication is required."), HttpContext);
+        }
+
+        var result = await sender.Send(
+            new RegenerateRecoveryCodes
+            {
+                UserId = userId.Value,
+                Password = request.Password ?? string.Empty,
+            },
+            cancellationToken);
+        return result.IsSuccess
+            ? Ok(mapper.Map<RecoveryCodesResponse>(result.Value))
+            : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    /// <summary>
+    /// Disables two-factor authentication for a non-mandatory account. Bearer-authenticated;
+    /// re-authentication with the password and code in the body is required and no cookie is used.
+    /// </summary>
+    [HttpPost("2fa/disable")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> DisableTwoFactor(
+        DisableTwoFactorRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId;
+        if (userId is null)
+        {
+            Response.Headers["WWW-Authenticate"] = "Bearer";
+            return ApiProblem.FromError(
+                Error.Unauthorized("auth.unauthorized", "Authentication is required."), HttpContext);
+        }
+
+        var result = await sender.Send(
+            new DisableTwoFactor
+            {
+                UserId = userId.Value,
+                Password = request.Password ?? string.Empty,
+                Code = request.Code ?? string.Empty,
+            },
+            cancellationToken);
+        return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
 
     [HttpPost("refresh")]
@@ -153,6 +369,12 @@ public sealed class AuthController(
         Response.Headers["WWW-Authenticate"] = "Bearer";
         return ApiProblem.FromError(
             Error.Unauthorized("auth.unauthorized", "The session is invalid or has expired."), HttpContext);
+    }
+
+    private IActionResult IssueSession(SessionTokens session)
+    {
+        cookies.Append(Response, session.RefreshToken, session.RefreshExpiresAtUtc);
+        return Ok(mapper.Map<LoginResponse>(session.AccessToken));
     }
 
     private async Task<IActionResult> Execute(IRequest<Result> request, bool accepted, CancellationToken cancellationToken)

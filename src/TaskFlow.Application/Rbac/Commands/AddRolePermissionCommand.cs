@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Rbac.Commands;
@@ -12,7 +13,8 @@ public sealed record AddRolePermissionCommand(Guid RoleId, string? PermissionCod
 
 public sealed class AddRolePermissionCommandHandler(
     IRbacStore store,
-    ICurrentUser currentUser) : ICommandHandler<AddRolePermissionCommand>
+    ICurrentUser currentUser,
+    IAuditLogWriter audit) : ICommandHandler<AddRolePermissionCommand>
 {
     public async Task<Result> Handle(AddRolePermissionCommand request, CancellationToken cancellationToken)
     {
@@ -35,11 +37,17 @@ public sealed class AddRolePermissionCommandHandler(
         var actorRoles = await store.GetUserRolesAsync(actorId, cancellationToken);
         if (!RbacRules.CanEditRoleMapping(actorRoles.Select(item => item.Name), role.Name))
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.Role, request.RoleId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("rbac.role_protected", "This role mapping cannot be modified.");
         }
 
         if (!RbacCatalog.IsWithinCeiling(role.Name, permission.Code))
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.Role, request.RoleId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden(
                 "role_permission.outside_ceiling",
                 "The permission is outside the immutable ceiling of this role.");

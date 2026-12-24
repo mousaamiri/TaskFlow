@@ -104,4 +104,20 @@ public class RefreshSessionTests
         Assert.False(session.IsExpiredAt(Now.AddDays(14).AddTicks(-1)));
         Assert.True(session.IsExpiredAt(Now.AddDays(14)));
     }
+
+    [Fact]
+    public void Create_defaults_two_factor_verification_to_false()
+    {
+        var session = CreateValid();
+
+        Assert.False(session.TwoFactorVerifiedAtLogin);
+    }
+
+    [Fact]
+    public void Create_records_two_factor_verification_when_requested()
+    {
+        var session = RefreshSession.Create(Guid.NewGuid(), UserId, 1, Now, Now.AddDays(14), twoFactorVerifiedAtLogin: true);
+
+        Assert.True(session.TwoFactorVerifiedAtLogin);
+    }
 }

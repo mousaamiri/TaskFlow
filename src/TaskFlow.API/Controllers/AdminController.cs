@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskFlow.API.Common;
 using TaskFlow.API.Contracts;
+using TaskFlow.Application.Accounts;
 using TaskFlow.Application.Rbac.Commands;
 using TaskFlow.Application.Rbac.Queries;
 
@@ -152,6 +153,26 @@ public sealed class AdminController(ISender sender, IMapper mapper) : Controller
     public async Task<IActionResult> RevokeGrant(Guid userId, Guid grantId, CancellationToken cancellationToken)
     {
         var result = await sender.Send(new RevokeGrantCommand(userId, grantId), cancellationToken);
+        return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    [HttpPost("users/{userId:guid}/deactivate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> DeactivateUser(Guid userId, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new DeactivateAccountCommand(userId), cancellationToken);
+        return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
+    }
+
+    [HttpPost("users/{userId:guid}/reactivate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> ReactivateUser(Guid userId, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new ReactivateAccountCommand(userId), cancellationToken);
         return result.IsSuccess ? NoContent() : ApiProblem.FromError(result.Error!, HttpContext);
     }
 }

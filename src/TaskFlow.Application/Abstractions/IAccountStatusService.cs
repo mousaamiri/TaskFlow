@@ -8,5 +8,9 @@ namespace TaskFlow.Application.Abstractions;
 /// </summary>
 public interface IAccountStatusService
 {
-    Task<Result> SetActiveAsync(Guid userId, bool isActive, CancellationToken cancellationToken);
+    Task<Result> SetActiveAsync(
+        Guid userId,
+        bool isActive,
+        CancellationToken cancellationToken,
+        Guid? actorId = null);
 }
