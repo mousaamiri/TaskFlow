@@ -40,7 +40,21 @@ public sealed class ApiMappingConfig : IRegister
 
         config.NewConfig<AccessToken, LoginResponse>()
             .Map(destination => destination.AccessToken, source => source.Token)
-            .Map(destination => destination.TokenType, _ => "Bearer");
+            .Map(destination => destination.TokenType, _ => "Bearer")
+            .Map(destination => destination.Status, _ => "authenticated");
+
+        config.NewConfig<TwoFactorChallengeIssued, TwoFactorChallengeResponse>()
+            .Map(
+                destination => destination.Status,
+                source => source.EnrollmentRequired ? "requiresEnrollment" : "requiresTwoFactor");
+        config.NewConfig<TwoFactorSetupResult, TwoFactorSetupResponse>();
+        config.NewConfig<TwoFactorSetupConfirmation, RecoveryCodesResponse>();
+        config.NewConfig<RecoveryCodesResult, RecoveryCodesResponse>();
+        config.NewConfig<EnrollmentCompleted, TwoFactorEnrollmentResponse>()
+            .Map(destination => destination.AccessToken, source => source.Session.AccessToken.Token)
+            .Map(destination => destination.TokenType, _ => "Bearer")
+            .Map(destination => destination.ExpiresAtUtc, source => source.Session.AccessToken.ExpiresAtUtc)
+            .Map(destination => destination.Status, _ => "authenticated");
 
         config.NewConfig<RoleDto, RoleResponse>();
         config.NewConfig<PermissionDto, PermissionResponse>();
