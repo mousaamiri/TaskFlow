@@ -1,0 +1,26 @@
+# Version control and editor state
+.git
+.gitignore
+.gitattributes
+.vs
+.idea
+
+# Build output and test artifacts
+**/bin
+**/obj
+**/TestResults
+*.csproj.user
+*.sln.DotSettings.user
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Local agent instructions and non-runtime assets
+AGENTS.md
+docs
+tests
+README.md
+TaskFlow.sln
+*.pdf
