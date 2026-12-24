@@ -1,4 +1,5 @@
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 
 namespace TaskFlow.Application.Rbac.Commands;
@@ -12,7 +13,8 @@ public sealed record RemoveRolePermissionCommand(Guid RoleId, string? Permission
 
 public sealed class RemoveRolePermissionCommandHandler(
     IRbacStore store,
-    ICurrentUser currentUser) : ICommandHandler<RemoveRolePermissionCommand>
+    ICurrentUser currentUser,
+    IAuditLogWriter audit) : ICommandHandler<RemoveRolePermissionCommand>
 {
     public async Task<Result> Handle(RemoveRolePermissionCommand request, CancellationToken cancellationToken)
     {
@@ -35,6 +37,9 @@ public sealed class RemoveRolePermissionCommandHandler(
         var actorRoles = await store.GetUserRolesAsync(actorId, cancellationToken);
         if (!RbacRules.CanEditRoleMapping(actorRoles.Select(item => item.Name), role.Name))
         {
+            await audit.TryWriteIndependentAsync(
+                new AuditEvent(actorId, AuditActions.SensitiveDenial, AuditResourceTypes.Role, request.RoleId.ToString(), AuditOutcomes.Denied),
+                cancellationToken);
             return Error.Forbidden("rbac.role_protected", "This role mapping cannot be modified.");
         }
 

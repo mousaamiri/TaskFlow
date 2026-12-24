@@ -19,6 +19,8 @@ public interface ISessionService
         long accessVersion,
         IReadOnlyList<string> roles,
         IReadOnlyList<UserClaim> claims,
+        bool twoFactorVerified,
+        AuditEvent? auditEvent,
         CancellationToken cancellationToken);
 
     /// <summary>

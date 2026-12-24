@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -9,6 +10,7 @@ using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Auth;
 using TaskFlow.Application.Common.Security;
 using TaskFlow.Application.Rbac;
+using TaskFlow.Infrastructure.Audit;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Persistence;
 using TaskFlow.Infrastructure.Rbac;
@@ -24,7 +26,20 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException("Connection string 'TaskFlow' is not configured.");
 
         services.AddDbContext<TaskFlowDbContext>(options => options.UseSqlServer(connectionString));
-        services.AddDataProtection();
+        // Data Protection protects the pending authenticator key at rest. A stable application name keeps the
+        // purpose string identical across replicas; a shared persistent key ring is required when more than
+        // one replica runs (configure DataProtection:KeysPath to a shared directory).
+        var dataProtection = services.AddDataProtection().SetApplicationName("TaskFlow");
+        var keysPath = configuration["DataProtection:KeysPath"];
+        if (!string.IsNullOrWhiteSpace(keysPath))
+        {
+            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+        }
+
+        services.AddSingleton<IValidateOptions<SessionCleanupOptions>, SessionCleanupOptionsValidator>();
+        services.AddOptions<SessionCleanupOptions>()
+            .Bind(configuration.GetSection(SessionCleanupOptions.SectionName))
+            .ValidateOnStart();
         services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
@@ -109,6 +124,12 @@ public static class DependencyInjection
         services.AddScoped<IAccessStateReader, AccessStateReader>();
         services.AddScoped<IAccessVersionService, AccessVersionService>();
         services.AddScoped<IAccountStatusService, AccountStatusService>();
+        services.AddScoped<ITraceContext, HttpTraceContext>();
+        services.AddScoped<IAuditLogWriter, AuditLogWriter>();
+        services.AddScoped<ITwoFactorService, TwoFactorService>();
+        services.AddScoped<IEmergencyRecoveryService, EmergencyRecoveryService>();
+        services.AddScoped<ISessionCleanupService, SessionCleanupService>();
+        services.AddHostedService<SessionCleanupHostedService>();
         services.AddScoped<IAccountMail, AccountMail>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<IProjectReader, ProjectReader>();
@@ -133,7 +154,9 @@ public static class DependencyInjection
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IRbacStore, RbacStore>();
         services.AddScoped<IRbacBootstrap, RbacBootstrap>();
-        services.AddSingleton<IPrivilegedAssurance, DenyAllPrivilegedAssurance>();
+        // Step-up assurance is bound to the current session's verified second factor (Phase 10). The
+        // deny-all adapter is kept for reference only and is no longer registered.
+        services.AddScoped<IPrivilegedAssurance, SessionTwoFactorAssurance>();
 
         return services;
     }

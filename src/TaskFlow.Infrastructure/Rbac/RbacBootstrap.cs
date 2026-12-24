@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Audit;
 using TaskFlow.Application.Common;
 using TaskFlow.Application.Rbac;
 using TaskFlow.Infrastructure.Identity;
@@ -16,7 +17,9 @@ namespace TaskFlow.Infrastructure.Rbac;
 internal sealed class RbacBootstrap(
     TaskFlowDbContext db,
     UserManager<ApplicationUser> users,
-    IAccessVersionService accessVersions) : IRbacBootstrap
+    IAccessVersionService accessVersions,
+    IAuditLogWriter audit,
+    ICurrentUser currentUser) : IRbacBootstrap
 {
     public async Task<Result> BootstrapSuperAdminAsync(string? email, CancellationToken cancellationToken)
     {
@@ -62,6 +65,13 @@ internal sealed class RbacBootstrap(
         }
 
         await accessVersions.IncrementAsync(user.Id, cancellationToken);
+        audit.Add(new AuditEvent(
+            currentUser.UserId,
+            AuditActions.RoleAssigned,
+            AuditResourceTypes.User,
+            user.Id.ToString(),
+            AuditOutcomes.Success));
+        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Result.Success();
     }

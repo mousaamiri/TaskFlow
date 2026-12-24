@@ -1,14 +1,29 @@
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Rbac;
 
 namespace TaskFlow.Infrastructure.Persistence;
 
 internal sealed class AccessStateReader(TaskFlowDbContext db) : IAccessStateReader
 {
+    private static readonly string[] PrivilegedRoleNames =
+    [
+        RbacCatalog.SuperAdmin.ToUpperInvariant(),
+        RbacCatalog.Admin.ToUpperInvariant(),
+    ];
+
     public async Task<UserAccessState?> GetAsync(Guid userId, CancellationToken cancellationToken) =>
         await db.Users.AsNoTracking()
             .Where(user => user.Id == userId)
-            .Select(user => new UserAccessState(user.Id, user.AccessVersion, user.IsActive, user.EmailConfirmed))
+            .Select(user => new UserAccessState(
+                user.Id,
+                user.AccessVersion,
+                user.IsActive,
+                user.EmailConfirmed,
+                db.UserRoles.Any(userRole => userRole.UserId == user.Id
+                    && db.Roles.Any(role => role.Id == userRole.RoleId
+                        && role.NormalizedName != null
+                        && PrivilegedRoleNames.Contains(role.NormalizedName)))))
             .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<UserSessionAccessState?> GetWithSessionAsync(
@@ -28,6 +43,11 @@ internal sealed class AccessStateReader(TaskFlowDbContext db) : IAccessStateRead
                 session.UserId,
                 session.AccessVersionAtLogin,
                 session.RevokedAtUtc != null,
-                session.ExpiresAtUtc)
+                session.ExpiresAtUtc,
+                session.TwoFactorVerifiedAtLogin,
+                db.UserRoles.Any(userRole => userRole.UserId == user.Id
+                    && db.Roles.Any(role => role.Id == userRole.RoleId
+                        && role.NormalizedName != null
+                        && PrivilegedRoleNames.Contains(role.NormalizedName))))
         ).SingleOrDefaultAsync(cancellationToken);
 }
