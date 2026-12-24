@@ -133,6 +133,103 @@ public sealed class OpenApiDocumentTests : IClassFixture<WebApplicationFactory<P
             requirement => requirement.TryGetProperty("Bearer", out _));
     }
 
+    [Fact]
+    public async Task OpenApi_document_documents_two_factor_and_account_status_paths()
+    {
+        using var host = CreateHost();
+        using var client = host.CreateClient();
+        var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var paths = document.RootElement.GetProperty("paths");
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+
+        // The login status is true for both login outcomes, so the response is documented as a oneOf that must
+        // actually resolve to both registered schemas. A rename would otherwise silently degrade the document.
+        var loginPost = paths.GetProperty("/api/auth/login").GetProperty("post");
+        var loginSchema = loginPost.GetProperty("responses").GetProperty("200")
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        Assert.True(loginSchema.TryGetProperty("oneOf", out var alternatives));
+        var loginAlternatives = alternatives.EnumerateArray()
+            .Select(item => item.GetProperty("$ref").GetString() ?? string.Empty)
+            .ToArray();
+        Assert.Contains(loginAlternatives, reference => reference.Contains("LoginResponse", StringComparison.Ordinal));
+        Assert.Contains(
+            loginAlternatives,
+            reference => reference.Contains("TwoFactorChallengeResponse", StringComparison.Ordinal));
+        Assert.True(schemas.TryGetProperty("LoginResponse", out _));
+        Assert.True(schemas.TryGetProperty("TwoFactorChallengeResponse", out _));
+
+        // Anonymous second-factor endpoints: CSRF-protected POSTs without a bearer requirement.
+        var completeLogin = paths.GetProperty("/api/auth/login/2fa").GetProperty("post");
+        AssertNoBearerSecurity(completeLogin);
+        Assert.Single(FindHeaderParameters(completeLogin, "X-CSRF-TOKEN"));
+        AssertResponseSchema(completeLogin, "200", "LoginResponse");
+        AssertProblemDetailsResponse(completeLogin, "401");
+
+        var enrollBegin = paths.GetProperty("/api/auth/2fa/enroll/begin").GetProperty("post");
+        AssertNoBearerSecurity(enrollBegin);
+        Assert.Single(FindHeaderParameters(enrollBegin, "X-CSRF-TOKEN"));
+        AssertResponseSchema(enrollBegin, "200", "TwoFactorSetupResponse");
+        AssertProblemDetailsResponse(enrollBegin, "401");
+
+        var enrollConfirm = paths.GetProperty("/api/auth/2fa/enroll/confirm").GetProperty("post");
+        AssertNoBearerSecurity(enrollConfirm);
+        Assert.Single(FindHeaderParameters(enrollConfirm, "X-CSRF-TOKEN"));
+        AssertResponseSchema(enrollConfirm, "200", "TwoFactorEnrollmentResponse");
+
+        // Bearer-authenticated second-factor endpoints: the cookie is not used, so no CSRF header is documented.
+        var setup = paths.GetProperty("/api/auth/2fa/setup").GetProperty("post");
+        AssertBearerSecurity(setup);
+        Assert.Empty(FindHeaderParameters(setup, "X-CSRF-TOKEN"));
+        AssertResponseSchema(setup, "200", "TwoFactorSetupResponse");
+        AssertProblemDetailsResponse(setup, "409");
+
+        var confirm = paths.GetProperty("/api/auth/2fa/confirm").GetProperty("post");
+        AssertBearerSecurity(confirm);
+        Assert.Empty(FindHeaderParameters(confirm, "X-CSRF-TOKEN"));
+        AssertResponseSchema(confirm, "200", "RecoveryCodesResponse");
+        AssertProblemDetailsResponse(confirm, "409");
+
+        var regenerate = paths.GetProperty("/api/auth/2fa/recovery-codes/regenerate").GetProperty("post");
+        AssertBearerSecurity(regenerate);
+        AssertResponseSchema(regenerate, "200", "RecoveryCodesResponse");
+
+        var disable = paths.GetProperty("/api/auth/2fa/disable").GetProperty("post");
+        AssertBearerSecurity(disable);
+        AssertProblemDetailsResponse(disable, "409");
+
+        var deactivate = paths.GetProperty("/api/admin/users/{userId}/deactivate").GetProperty("post");
+        AssertBearerSecurity(deactivate);
+        Assert.True(deactivate.GetProperty("responses").TryGetProperty("204", out _));
+        AssertProblemDetailsResponse(deactivate, "409");
+
+        var reactivate = paths.GetProperty("/api/admin/users/{userId}/reactivate").GetProperty("post");
+        AssertBearerSecurity(reactivate);
+        Assert.True(reactivate.GetProperty("responses").TryGetProperty("204", out _));
+        AssertProblemDetailsResponse(reactivate, "409");
+    }
+
+    private static void AssertResponseSchema(JsonElement operation, string statusCode, string schemaName)
+    {
+        var mediaType = operation.GetProperty("responses").GetProperty(statusCode)
+            .GetProperty("content").GetProperty("application/json");
+        var reference = mediaType.GetProperty("schema").GetProperty("$ref").GetString() ?? string.Empty;
+        Assert.Contains(schemaName, reference, StringComparison.Ordinal);
+    }
+
+    private static void AssertBearerSecurity(JsonElement operation)
+    {
+        Assert.Contains(
+            operation.GetProperty("security").EnumerateArray(),
+            requirement => requirement.TryGetProperty("Bearer", out _));
+    }
+
+    private static void AssertNoBearerSecurity(JsonElement operation) =>
+        Assert.False(
+            operation.TryGetProperty("security", out var security) && security.GetArrayLength() > 0);
+
     private static void AssertProblemDetailsResponse(JsonElement operation, string statusCode)
     {
         var response = operation.GetProperty("responses").GetProperty(statusCode);
