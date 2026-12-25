@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۱۱: آزمون‌های خودکار امنیت و ماتریس مجوز](docs/phase11-deliverables.fa.md)
+
 [فاز ۱۰: سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)
 
 [فاز ۹: چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md)
@@ -273,6 +275,54 @@ dotnet test TaskFlow.sln -c Release --no-build
 (`Down`) هر دو migration نیز اجرا و بررسی می‌شود. برای Bootstrap اولیهٔ `SuperAdmin`:
 `dotnet run --project src/TaskFlow.API -- --bootstrap-superadmin <email>`.
 
+## فاز ۱۱ — آزمون‌های خودکار امنیت و ماتریس مجوز
+
+فاز ۱۱ پوشش آزمون امنیتی را سیستماتیک می‌کند و هر شش حوزهٔ الزامی Brief را با شاهد اجراشده قفل می‌کند:
+**Authentication**، **Claims**، **Token Validation**، **Permissions**، **Ownership** و **Failure Cases**.
+سه محور مستقلِ **نقش سراسری**، **Permission مؤثر** و **سمت عضویت محلی** در یک ماتریس خودکار
+(`SecurityMatrixCases`/`SecurityMatrixTests`، ۶۲۴ ردیف با شناسهٔ پایدار `P11-M-<Role>-<Operation>-<Relationship>`)
+پوشش داده می‌شوند؛ انتظارات مستقل و دست‌نویس‌اند و از production تولید نمی‌شوند. دو معیار اصلی پذیرش با شاهد
+HTTP + SQL اثبات می‌شوند: **عدم نشت فهرست** (پروژه/کار/عضو با صفحه‌بندی، `totalCount`، جست‌وجو، ترتیب و
+جزئیات ۴۰۴) و **عدم تغییر DB هنگام رد** (snapshot قبل/بعد با scope تازه و `AsNoTracking` + موفقیت متناظر).
+یک اصلاح واقعی محصول در `ProjectReader` نیز انجام شد: جست‌وجوی `GET /api/projects?search=` روی نام پروژه
+(که value object با value converter است) قبلاً ۵۰۰ می‌داد و اکنون با `CHARINDEX` پارامتری‌شده و محدود به
+عضویت فعال درست کار می‌کند. جزئیات، ماتریس ردیابی، شواهد شش حوزه و smoke واقعی HTTPS در
+[تحویلی‌های فاز ۱۱](docs/phase11-deliverables.fa.md) و مجموعهٔ درخواست‌ها در
+[phase11-security-matrix.http](docs/requests/phase11-security-matrix.http) آمده است.
+
+> **سازگاری:** فاز ۱۱ قرارداد عمومی API، schema، migration، `Directory.Packages.props`، workflowها و
+> `.gitignore` را تغییر نمی‌دهد و بستهٔ NuGet جدیدی اضافه نمی‌کند. تنها تغییر سورس، اصلاح جست‌وجوی نام پروژه
+> در `ProjectReader` است که رفتار مورد انتظار قرارداد فاز ۱ (`search` روی نام/توضیح) را بازمی‌گرداند.
+
+### پیش‌نیازها و نسخه‌ها (فاز ۱۱)
+
+- همان پیش‌نیازهای solution: SDK `10.0.405` (باند `10.0.4xx`)، `net10.0`/C# 14، SQL Server 2022 یا
+  LocalDB، ابزار محلی `dotnet-ef` نسخهٔ `10.0.16`، و دسترسی NuGet.
+- فاز ۱۱ بستهٔ NuGet جدیدی اضافه نکرده و migration یا کلید پیکربندی تازه‌ای ندارد.
+- **SQL ایزوله برای آزمون‌ها:** آزمون‌های یکپارچه/HTTP روی یک instance و DB موقتِ همین اجرا اجرا می‌شوند
+  (مثلاً LocalDB `TaskFlowPhase11` با DB `TaskFlow_Tests`) و با متغیرهای محیطی
+  `ConnectionStrings__TaskFlowTests` و `ConnectionStrings__TaskFlow` به همان instance/DB اشاره می‌کنند؛
+  هیچ DB موجودی reset یا خالی نمی‌شود. مقادیر واقعی اتصال در مخزن قرار نمی‌گیرند.
+
+### restore، اجرا و آزمون (فاز ۱۱)
+
+```powershell
+dotnet restore TaskFlow.sln --locked-mode
+dotnet build TaskFlow.sln -c Release --no-restore
+dotnet test TaskFlow.sln -c Release --no-build --no-restore
+dotnet format TaskFlow.sln --verify-no-changes --no-restore
+```
+
+اجرای سریع فقط دسته‌های فاز ۱۱:
+
+```powershell
+dotnet test tests/TaskFlow.Application.Tests/TaskFlow.Application.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~SecurityMatrixTests"
+dotnet test tests/TaskFlow.API.Tests/TaskFlow.API.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~Phase11"
+```
+
+روش کامل اجرای smoke واقعی HTTPS و مشاهدهٔ اثر DB در
+[تحویلی‌های فاز ۱۱](docs/phase11-deliverables.fa.md) آمده است.
+
 ## نگاشت اشیاء با Mapster (فاز ۷)
 
 نگاشت‌های دستی تکراری (`From` روی Responseها، ساخت دستی `PagedResult<...>` و Commandها) با **Mapster**
@@ -302,6 +352,7 @@ Controller آن‌ها را صریحاً با `with` روی Command قرار م�
 - دسترسی به NuGet برای بازیابی ابزار و وابستگی‌ها. نسخه‌های بسته‌ها در `Directory.Packages.props` ثبت شده‌اند.
 - CI و Docker: GitHub Actions روی `ubuntu-latest` با SQL Server `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`، ایمیج‌های `mcr.microsoft.com/dotnet/sdk:10.0.405` و `mcr.microsoft.com/dotnet/aspnet:10.0.16`، و Docker Engine 29.10.1 (محلی).
 - فاز ۱۰ کلیدهای غیرحساس `SessionCleanup` (`Enabled`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) و `DataProtection:KeysPath` و Migration‌های `AddPhase10IdentityHardening`/`AddPhase10ReplayRing` را اضافه می‌کند؛ بستهٔ NuGet جدیدی ندارد.
+- فاز ۱۱ بستهٔ NuGet، migration یا کلید پیکربندی تازه‌ای ندارد؛ آزمون‌های یکپارچه روی SQL موقت ایزوله اجرا می‌شوند (بخش فاز ۱۱).
 
 ## اجرای محلی از ریشهٔ solution
 
@@ -476,6 +527,27 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 نمونهٔ کامل درخواست‌ها در
 [docs/requests/phase10-identity-hardening.http](docs/requests/phase10-identity-hardening.http) است.
 
+## دموی ماتریس امنیت و شواهد فاز ۱۱
+
+1. **پیش‌نیاز:** API در Development با کلید امضای RS256 و دیتابیس مهاجرت‌شده روی SQL موقت ایزوله اجرا شود؛
+   دو پروژه با دادهٔ قابل‌مشاهده و مخفی، یک مدیر محلی و چند عضو با سمت‌های متفاوت بسازید.
+2. **ماتریس نقش × عملیات × رابطه:** `dotnet test ... --filter "FullyQualifiedName~SecurityMatrixTests"`
+   هر ۶۲۴ ردیف را با انتظار مستقل اجرا می‌کند؛ کنترل‌های یکتایی شناسه، پوشش کامل enum، اجتماع نقش‌ها و
+   «Admin بدون قابلیت کسب‌وکار» نیز در همان کلاس‌اند.
+3. **عدم نشت فهرست:** با EmployeeA فهرست کارها/پروژه‌ها را صفحه‌به‌صفحه بخوانید؛ فقط رکوردهای مجاز با ترتیب
+   `CreatedAtUtc DESC, Id ASC` و `totalCount` درست برمی‌گردند، جست‌وجوی عنوان/نام مخفی نتیجهٔ خالی می‌دهد و
+   جزئیات رکورد مخفی `404` است؛ شاهد مثبت: مدیر همان رکوردها را می‌بیند.
+4. **عدم تغییر DB هنگام رد:** تلاش EmployeeA برای تغییر کار همکار → `403 resource.forbidden` و snapshot
+   قبل/بعد (فیلدها، `RowVersion`، تعدادها) بدون تغییر؛ همان عملیات روی کار خودش با گذار مجاز `204` می‌شود.
+5. **مرزهای دسترسی:** Viewer محلی حتی با قابلیت سراسری `ProjectManager` روی `GET .../members`، `PUT` و
+   `DELETE` پروژه `403 resource.forbidden` می‌گیرد؛ `ProjectManager` سراسری که فقط عضو محلی Employee است یا
+   غیرعضو است به‌ترتیب `403` و `404 project.not_found` می‌گیرد؛ ناشناس `401`.
+6. **شکست کنترل‌شده (قرمز → سبز):** `GET /api/projects?search=<نام>` پیش از اصلاح ۵۰۰ می‌داد؛ اکنون با
+   `CHARINDEX` پارامتری‌شده و محدود به عضویت فعال `200` با نتیجهٔ درست می‌دهد.
+
+نمونهٔ کامل درخواست‌ها در
+[docs/requests/phase11-security-matrix.http](docs/requests/phase11-security-matrix.http) است.
+
 ## دموی CRUD و قرارداد عمومی
 
 1. `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` پاسخ `201`، شناسهٔ پروژه و هدر `Location` می‌دهد. نام پس از trim باید ۱ تا ۱۵۰ نویسه باشد. توضیح اختیاری و حداکثر ۲۰۰۰ نویسه است.
@@ -536,6 +608,12 @@ Handlerهای Application (`TwoFactorPolicyTests`، `TwoFactorValidatorTests`،
 **۸۸۷** (Domain 143، Application 350، API 383، Architecture 11)، بدون شکست یا Skip. برای جزئیات به
 [تحویلی‌های فاز ۱۰](docs/phase10-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۱۱ شامل ماتریس خودکار Application (`SecurityMatrixCases`/`SecurityMatrixTests`، ۶۳۹ تست)
+و مجموعهٔ HTTP/SQL عدم نشت فهرست، عدم تغییر DB هنگام رد و مرزهای دسترسی
+(`tests/TaskFlow.API.Tests/Phase11/*`، ۱۷ تست) هستند. مجموع تست‌های پروژه پس از فاز ۱۱:
+**۱۵۴۳** (Domain 143، Application 989، API 400، Architecture 11)، بدون شکست یا Skip. برای جزئیات به
+[تحویلی‌های فاز ۱۱](docs/phase11-deliverables.fa.md) مراجعه کنید.
+
 ## CI و Docker
 
 - **Workflow:** `.github/workflows/ci.yml` روی Pull Requestها (به `main`، `develop` و `release/**`) و Pushهای `main`، `develop`، `release/**`، `feature/**` و `hotfix/**` اجرا می‌شود.
@@ -546,6 +624,7 @@ Handlerهای Application (`TwoFactorPolicyTests`، `TwoFactorValidatorTests`،
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۱۱ — آزمون‌های خودکار امنیت و ماتریس مجوز](docs/phase11-deliverables.fa.md)
 - [تحویلی‌های فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴ — سخت‌سازی هویت](docs/adr/0014-phase10-identity-hardening.md) و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md)
 - [تحویلی‌های فاز ۰۹ — چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳ — چرخش Refresh Token، خانوادهٔ نشست و مدیریت نشست](docs/adr/0013-refresh-token-rotation-and-sessions.md)
 - [تحویلی‌های فاز ۰۸ — جریان امنیتی سرتاسری (Access Versioning، تازگی JWT و سازگاری مجوز)](docs/phase08-deliverables.fa.md) و [تصمیم ۰۰۱۲ — نسخه‌بندی دسترسی و اعتبارسنجی فوری تازگی JWT](docs/adr/0012-access-versioning-and-jwt-freshness.md)
