@@ -119,6 +119,15 @@ jobs:
             exit 1
           fi
 
+      - name: Validate compose configuration
+        env:
+          TASKFLOW_SQL_PASSWORD: CiOnly_Compose_Placeholder1!
+          TASKFLOW_JWT_ACTIVE_KEY_ID: compose-key-1
+          TASKFLOW_JWT_SIGNING_KEY_0_KID: compose-key-1
+          TASKFLOW_JWT_SIGNING_KEY_0_PRIVATE_KEY_PEM: ci-placeholder-private
+          TASKFLOW_JWT_SIGNING_KEY_0_PUBLIC_KEY_PEM: ci-placeholder-public
+        run: docker compose -f compose.yaml config --quiet
+
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 15

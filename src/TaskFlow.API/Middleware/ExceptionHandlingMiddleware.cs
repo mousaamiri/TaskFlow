@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using TaskFlow.API.Common;
 
 namespace TaskFlow.API.Middleware;
@@ -38,7 +40,21 @@ internal sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Unhandled exception. TraceId={TraceId} Path={Path}", ApiProblem.TraceId(context), context.Request.Path);
+            var environment = context.RequestServices?.GetService<IHostEnvironment>();
+            if (environment?.IsProduction() == true)
+            {
+                // Production diagnostics keep the correlation id and the exception type only; the raw message and
+                // stack trace can carry SQL, connection strings or other internal details.
+                logger.LogError(
+                    "Unhandled exception. TraceId={TraceId} Path={Path} ExceptionType={ExceptionType}",
+                    ApiProblem.TraceId(context),
+                    context.Request.Path,
+                    ex.GetType().Name);
+            }
+            else
+            {
+                logger.LogError(ex, "Unhandled exception. TraceId={TraceId} Path={Path}", ApiProblem.TraceId(context), context.Request.Path);
+            }
 
             if (context.Response.HasStarted)
             {

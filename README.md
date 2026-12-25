@@ -1,5 +1,7 @@
 # TaskFlow API — مدیریت پروژه‌ها و حساب‌های کاربری
 
+[فاز ۱۲: آمادگی تولید و دموی نهایی](docs/phase12-deliverables.fa.md)
+
 [فاز ۱۱: آزمون‌های خودکار امنیت و ماتریس مجوز](docs/phase11-deliverables.fa.md)
 
 [فاز ۱۰: سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)
@@ -17,6 +19,17 @@
 [فاز ۴: صدور و اعتبارسنجی Bearer (JWT با RS256)](docs/phase04-deliverables.fa.md)
 
 [فاز ۳: راه‌اندازی Identity، قرارداد API و وضعیت آزمون‌ها](docs/phase03-deliverables.fa.md)
+
+## رابط کاربری (Frontend)
+
+رابط کاربری TaskFlow در یک مخزن مستقل توسعه داده می‌شود
+و از طریق APIهای این پروژه با سامانه ارتباط برقرار می‌کند.
+
+- **[TaskFlow.UI — مخزن رابط کاربری](https://github.com/mousaamiri/TaskFlow.UI)**
+
+این مخزن شامل پیاده‌سازی Backend و API سامانه است.
+رابط کاربری چرخه توسعه، نسخه‌گذاری و انتشار مستقلی دارد
+و اجرای Backend به آن وابسته نیست.
 
 ## فاز ۱ و ۲: مدیریت پروژه‌ها با CQRS و MediatR
 
@@ -323,6 +336,74 @@ dotnet test tests/TaskFlow.API.Tests/TaskFlow.API.Tests.csproj -c Release --no-b
 روش کامل اجرای smoke واقعی HTTPS و مشاهدهٔ اثر DB در
 [تحویلی‌های فاز ۱۱](docs/phase11-deliverables.fa.md) آمده است.
 
+## فاز ۱۲ — آمادگی تولید و دموی نهایی
+
+فاز ۱۲ سامانه را برای اجرای قابل‌بازبینی در محیط تازه آماده می‌کند: اعتبارسنجی پیکربندی در startup، endpointهای
+سلامت، Compose توسعه، مستندات عملیات و دموی نهایی HTTPS. هیچ schema، migration، بستهٔ NuGet، قرارداد عمومی API یا
+مدل مجوزی تغییر نکرد.
+
+- **اعتبارسنجی پیکربندی در startup:** `ConnectionStringGuard` + `ConnectionStringOptionsValidator` با
+  `ValidateOnStart` (و guard دفاعی هنگام ساخت DbContext) نبود/خالی/نامعتبر بودن `ConnectionStrings:TaskFlow`
+  (از جمله `AttachDbFilename`) و گزینه‌های JWT را پیش از پذیرش درخواست متوقف می‌کنند؛ پیام خطا فقط نام کلید را
+  می‌گوید. رشتهٔ معتبر با سرور موقتاً غیرقابل‌دسترس باعث شکست startup نمی‌شود.
+- **سلامت:** `GET /health/live` (فقط زنده بودن فرایند، بدون DB) و `GET /health/ready` (وابسته به اتصال DB؛
+  ۲۰۰ سالم / ۵۰۳ ناسالم) عمومی و حداقلی (`{"status":"Healthy"|"Unhealthy"}`) و بدون افشای connection string/SQL/
+  سرور/استثنا. پیاده‌سازی با `IHealthCheck` سفارشی روی `TaskFlowDbContext` و بدون بستهٔ NuGet جدید.
+- **خطا، لاگ و audit:** پاسخ ۵۰۰ در Production عمومی است و `traceId` آن با `TraceId` لاگ منطبق است؛ لاگ درخواست
+  متد، route template، status، duration و traceId را ثبت می‌کند. آزمون‌های redaction نشان می‌دهند رمز، توکن،
+  کوکی، کد 2FA/recovery، ایمیل و connection string در لاگ تشخیصی و `AuditLogs` نشت نمی‌کنند و audit از لاگ
+  تشخیصی جداست.
+- **Docker و Compose:** `Dockerfile` موجود (sdk `10.0.405` → aspnet `10.0.16`، کاربر non-root `uid=1654`) بدون
+  تغییر؛ `compose.yaml` توسعه با پروژهٔ `taskflow-dev`، SQL Server روی `127.0.0.1:14331` با volume پایدار
+  (کلید Compose: `taskflow-dev-sql-data`؛ نام واقعی Docker: `taskflow-dev_taskflow-dev-sql-data`)، API روی
+  `127.0.0.1:18080`، DNS سرویس `sqlserver,1433`، `depends_on: service_healthy`،
+  healthcheck و migration کنترل‌شدهٔ تک‌نمونه در Development (`Database__MigrateOnStartup=true`).
+- **CI:** سه job موجود دست‌نخورده؛ فقط گام «Validate compose configuration» (`docker compose config --quiet`) به
+  `docker-build` افزوده شد؛ بدون CD یا secret جدید.
+- **عملیات:** [راهنمای عملیات](docs/operations-runbook.fa.md) شامل پیش‌بررسی، پشتیبان‌گیری/بازیابی، ترتیب migration
+  و rollout، smoke، پایش، معیار توقف پیشنهادی و تصمیم بازگشت؛ [تصمیم ۰۰۱۵](docs/adr/0015-phase12-production-readiness.md).
+
+### پیش‌نیازها و نسخه‌ها (فاز ۱۲)
+
+- همان پیش‌نیازهای solution: SDK `10.0.405`، `net10.0`/C# 14، SQL Server 2022 یا LocalDB، `dotnet-ef 10.0.16`،
+  Docker `29.10.1` و Docker Compose `v5.8.1`.
+- فاز ۱۲ بستهٔ NuGet، migration یا کلید پیکربندی اجباری تازه‌ای اضافه نکرده است. متغیرهای Compose در
+  `.env.example` فقط placeholder دارند: `TASKFLOW_SQL_PASSWORD`، `TASKFLOW_JWT_ACTIVE_KEY_ID`،
+  `TASKFLOW_JWT_SIGNING_KEY_0_KID`، `TASKFLOW_JWT_SIGNING_KEY_0_PRIVATE_KEY_PEM`،
+  `TASKFLOW_JWT_SIGNING_KEY_0_PUBLIC_KEY_PEM`.
+- **SQL ایزوله:** آزمون‌ها و دمو فقط روی instance/DB موقتِ همین اجرا اجرا می‌شوند؛ هیچ DB موجودی reset یا خالی
+  نمی‌شود.
+
+### restore، اجرا و آزمون (فاز ۱۲)
+
+```powershell
+dotnet restore TaskFlow.sln --locked-mode
+dotnet build TaskFlow.sln -c Release --no-restore
+dotnet test TaskFlow.sln -c Release --no-build --no-restore
+dotnet format TaskFlow.sln --verify-no-changes --no-restore
+dotnet tool restore
+dotnet ef migrations has-pending-model-changes --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API --configuration Release --no-build
+dotnet package list --project TaskFlow.sln --vulnerable --include-transitive
+```
+
+اجرای فقط دستهٔ فاز ۱۲:
+
+```powershell
+dotnet test tests/TaskFlow.API.Tests/TaskFlow.API.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~Phase12"
+```
+
+اجرای محلی با Compose (پس از تنظیم placeholderها در `.env` محلی یا محیط شل):
+
+```powershell
+docker compose -f compose.yaml up -d --build
+docker compose -f compose.yaml ps
+# GET http://127.0.0.1:18080/health/live و /health/ready
+docker compose -f compose.yaml down
+```
+
+روش کامل دموی نهایی HTTPS (۳۰/۳۰ بررسی) و شواهد در [تحویلی‌های فاز ۱۲](docs/phase12-deliverables.fa.md) و
+نمونهٔ درخواست‌ها در [phase12-final-demo.http](docs/requests/phase12-final-demo.http) آمده است.
+
 ## نگاشت اشیاء با Mapster (فاز ۷)
 
 نگاشت‌های دستی تکراری (`From` روی Responseها، ساخت دستی `PagedResult<...>` و Commandها) با **Mapster**
@@ -353,6 +434,8 @@ Controller آن‌ها را صریحاً با `with` روی Command قرار م�
 - CI و Docker: GitHub Actions روی `ubuntu-latest` با SQL Server `mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`، ایمیج‌های `mcr.microsoft.com/dotnet/sdk:10.0.405` و `mcr.microsoft.com/dotnet/aspnet:10.0.16`، و Docker Engine 29.10.1 (محلی).
 - فاز ۱۰ کلیدهای غیرحساس `SessionCleanup` (`Enabled`, `RetentionDays=30`, `IntervalHours=24`, `BatchSize=500`) و `DataProtection:KeysPath` و Migration‌های `AddPhase10IdentityHardening`/`AddPhase10ReplayRing` را اضافه می‌کند؛ بستهٔ NuGet جدیدی ندارد.
 - فاز ۱۱ بستهٔ NuGet، migration یا کلید پیکربندی تازه‌ای ندارد؛ آزمون‌های یکپارچه روی SQL موقت ایزوله اجرا می‌شوند (بخش فاز ۱۱).
+- فاز ۱۲ بستهٔ NuGet، migration یا کلید اجباری تازه‌ای ندارد؛ متغیرهای Compose در `.env.example` فقط placeholder
+  هستند و endpointهای `/health/live` و `/health/ready` بدون احراز هویت و حداقلی‌اند (بخش فاز ۱۲).
 
 ## اجرای محلی از ریشهٔ solution
 
@@ -366,11 +449,12 @@ dotnet build TaskFlow.sln -c Release --no-restore
 
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
 dotnet user-secrets set 'ConnectionStrings:TaskFlow' 'Server=(localdb)\MSSQLLocalDB;Database=TaskFlow;Trusted_Connection=True;TrustServerCertificate=True' --project src/TaskFlow.API
+# پیش از اجرا، بخش «پیکربندی JWT و کلید امضا (فاز ۴)» را یک‌بار اجرا کنید؛ نبود کلید امضا startup را متوقف می‌کند.
 dotnet ef database update --project src/TaskFlow.Infrastructure --startup-project src/TaskFlow.API --configuration Release --no-build
 dotnet run --project src/TaskFlow.API -c Release --no-build --launch-profile http
 ```
 
-در Bash برای تعیین محیط از `export ASPNETCORE_ENVIRONMENT=Development` استفاده کنید. به‌جای User Secrets می‌توانید متغیرهای محیطی `ConnectionStrings__TaskFlow` و `ConnectionStrings__TaskFlowTests` را تنظیم کنید. `.env.example` الگو است؛ برنامه `.env` را خودکار نمی‌خواند.
+برنامه پیش از پذیرش درخواست، connection string و گزینه‌های JWT را اعتبارسنجی می‌کند؛ بدون کلید امضای معتبر (بخش بعدی) `dotnet run` در startup با پیامی که فقط نام کلید را می‌گوید متوقف می‌شود. در Bash برای تعیین محیط از `export ASPNETCORE_ENVIRONMENT=Development` استفاده کنید. به‌جای User Secrets می‌توانید متغیرهای محیطی `ConnectionStrings__TaskFlow` و `ConnectionStrings__TaskFlowTests` را تنظیم کنید. `.env.example` الگو است؛ برنامه `.env` را خودکار نمی‌خواند.
 
 ### پیکربندی JWT و کلید امضا (فاز ۴)
 
@@ -548,6 +632,49 @@ dotnet user-secrets set 'Jwt:SigningKeys:0:IsActive' 'true' --project src/TaskFl
 نمونهٔ کامل درخواست‌ها در
 [docs/requests/phase11-security-matrix.http](docs/requests/phase11-security-matrix.http) است.
 
+## دموی نهایی فاز ۱۲ — سلامت، 2FA، مجوز، تعارض نسخه و ابطال نشست
+
+دموی نهایی روی HTTPS واقعی (Kestrel + گواهی موقت) و SQL ایزوله اجرا می‌شود و ۳۰ بررسی دارد؛ نمونهٔ درخواست‌ها در
+[phase12-final-demo.http](docs/requests/phase12-final-demo.http) و شواهد کامل در
+[تحویلی‌های فاز ۱۲](docs/phase12-deliverables.fa.md) است:
+
+برای اجرای محلی دمو روی HTTPS (گواهی توسعهٔ `localhost`، پورت `7444`):
+
+```powershell
+dotnet dev-certs https --trust   # یک‌بار؛ گواهی محلی localhost را می‌سازد/اعتماد می‌کند
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+dotnet run --project src/TaskFlow.API -c Release --no-build --no-launch-profile --urls "https://localhost:7444"
+```
+
+سپس درخواست‌های `docs/requests/phase12-final-demo.http` را با `@baseUrl = https://localhost:7444` اجرا کنید.
+کوکی‌های `__Secure-tf_refresh` و `__Secure-tf_csrf` فقط روی HTTPS کار می‌کنند؛ هر POST کوکی‌محور باید علاوه بر
+`X-CSRF-TOKEN` کوکی `__Secure-tf_csrf` را هم بفرستد (در `.http` آمده است).
+
+**آماده‌سازی چهار کاربر دمو (روی DB ایزوله):**
+
+1. چهار حساب تأییدشده بسازید: `Admin`، `ProjectManager`، `Employee A` و `Employee B` — با `POST /api/auth/register`
+   و سپس `POST /api/auth/confirm-email` (نیازمند `Smtp`؛ بخش فاز ۴) یا هر حساب تأییدشدهٔ موجود.
+2. روی حساب `Admin` یک‌بار Bootstrap را اجرا کنید: `dotnet run --project src/TaskFlow.API -- --bootstrap-superadmin <admin-email>`
+   (دموی فاز ۶؛ بدون رمز پیش‌فرض و بدون Endpoint عمومی). این حساب نقش `SuperAdmin` می‌گیرد.
+3. هر چهار حساب وارد شوند و `userId` خود را از `GET /api/me` بردارید؛ `Admin` پیش از آن 2FA را طبق policy فعال
+   می‌کند (گام‌های ۴ تا ۶ `.http`). `employeeAId`/`employeeBId` را در `.http` جای‌گذاری کنید.
+4. با توکن `Admin` (نقش `SuperAdmin`) نقش‌ها را بدهید: `GET /api/admin/roles` برای `roleId`ها و
+   `PUT /api/admin/users/{userId}/roles/{roleId}` برای نقش‌های `ProjectManager` (مدیر) و `Employee` (کارمند A و B).
+   تغییر نقش خودِ کاربر مجاز نیست (`rbac.self_operation`)؛ بنابراین حساب `Admin` با نقش `SuperAdmin` می‌ماند و
+   انتظار گام ۷ `.http` هم `roles: ["SuperAdmin", ...]` است. هارنس شاهد، همین چهار کاربر را مستقیم با `UserManager`
+   در DB موقت و ایزولهٔ خودش seed کرد (خارج از مخزن؛ بدون رمز واقعی).
+
+1. `GET /health/live` و `GET /health/ready` → `200 {"status":"Healthy"}` (بدون جزئیات داخلی)؛ در قطع DB فقط
+   `ready` به `503` می‌رود و `live` سالم می‌ماند.
+2. ورود `Admin` → `requiresEnrollment` → `2fa/enroll/begin` → کد TOTP → `2fa/enroll/confirm` (2FA طبق policy)؛
+   سپس `GET /api/me` و بررسی claimهای توکن (`sub`، `jti`، `access_version`، `sid`، `iss`، `aud`، `role`).
+3. `ProjectManager` پروژه/عضو/کار می‌سازد؛ `Employee A` فهرست محدود (`totalCount=1`) می‌بیند، کار خود را با
+   `If-Match` تغییر می‌دهد (`204`)، با ETag کهنه `412 task.version_mismatch` می‌گیرد، و روی کار همکار
+   `403 resource.forbidden` می‌گیرد در حالی که DB بدون تغییر است.
+4. ناشناس `401`، پروژهٔ ناموجود/غیرعضو `404 project.not_found`؛ چرخش refresh و ابطال خانواده پس از reuse
+   (`401 auth.unauthorized`)؛ logout و `401` شدن access token قبلی؛ رمز غلط `401 auth.denied` با `traceId`
+   منطبق بر ردیف `AuditLogs`.
+
 ## دموی CRUD و قرارداد عمومی
 
 1. `POST /api/projects` با `{"name":"Migration","description":"Pilot"}` پاسخ `201`، شناسهٔ پروژه و هدر `Location` می‌دهد. نام پس از trim باید ۱ تا ۱۵۰ نویسه باشد. توضیح اختیاری و حداکثر ۲۰۰۰ نویسه است.
@@ -614,16 +741,24 @@ Handlerهای Application (`TwoFactorPolicyTests`، `TwoFactorValidatorTests`،
 **۱۵۴۳** (Domain 143، Application 989، API 400، Architecture 11)، بدون شکست یا Skip. برای جزئیات به
 [تحویلی‌های فاز ۱۱](docs/phase11-deliverables.fa.md) مراجعه کنید.
 
+آزمون‌های فاز ۱۲ شامل اعتبارسنجی startup پیکربندی و JWT، قرارداد خطای ۵۰۰ و تطبیق traceId، redaction لاگ و
+جدایی audit، سلامت liveness/readiness و migration از صفر/idempotent/حفظ داده
+(`tests/TaskFlow.API.Tests/Phase12/*`، ۲۳ تست) هستند. مجموع تست‌های پروژه پس از فاز ۱۲:
+**۱۵۶۶** (Domain 143، Application 989، API 423، Architecture 11)، بدون شکست یا Skip. برای جزئیات به
+[تحویلی‌های فاز ۱۲](docs/phase12-deliverables.fa.md) مراجعه کنید.
+
 ## CI و Docker
 
 - **Workflow:** `.github/workflows/ci.yml` روی Pull Requestها (به `main`، `develop` و `release/**`) و Pushهای `main`، `develop`، `release/**`، `feature/**` و `hotfix/**` اجرا می‌شود.
-- **دروازه‌ها:** locked restore (`dotnet restore TaskFlow.sln --locked-mode`)، build Release، `dotnet format --verify-no-changes`، architecture tests، unit/integration tests روی SQL Server ایزوله، `dotnet ef migrations has-pending-model-changes`، vulnerability scan با `dotnet package list --vulnerable --include-transitive`، secret scan با gitleaks و ساخت Docker image.
+- **دروازه‌ها:** locked restore (`dotnet restore TaskFlow.sln --locked-mode`)، build Release، `dotnet format --verify-no-changes`، architecture tests، unit/integration tests روی SQL Server ایزوله، `dotnet ef migrations has-pending-model-changes`، vulnerability scan با `dotnet package list --vulnerable --include-transitive`، secret scan با gitleaks، ساخت Docker image و اعتبارسنجی `compose.yaml` (`docker compose config --quiet`).
 - **Lock fileها:** `RestorePackagesWithLockFile=true` در `Directory.Build.props` فعال است و `packages.lock.json` هر پروژه ثبت شده است.
-- **Docker:** `Dockerfile` چندمرحله‌ای با ایمیج‌های pinned (`sdk:10.0.405` برای publish و `aspnet:10.0.16` برای اجرا)، کاربر non-root (`APP_UID`)، `.dockerignore` محدودکننده و بدون کپی اسرار. ساخت محلی: `docker build -t taskflow-api:local .`
+- **Docker:** `Dockerfile` چندمرحله‌ای با ایمیج‌های pinned (`sdk:10.0.405` برای publish و `aspnet:10.0.16` برای اجرا)، کاربر non-root (`APP_UID`)، `.dockerignore` محدودکننده و بدون کپی اسرار. ساخت محلی: `docker build -t taskflow-api:local .`؛ اگر BuildKit در شبکهٔ محدود هنگام resolve فرانت‌اند `dockerfile:1` خطای `403` داد، با legacy builder بسازید: `$env:DOCKER_BUILDKIT='0'; docker build -t taskflow-api:local .`
+- **Compose و سلامت:** `compose.yaml` توسعه با پروژهٔ `taskflow-dev`، SQL Server روی `127.0.0.1:14331` با volume پایدار، API روی `127.0.0.1:18080`، DNS سرویس `sqlserver,1433`، health check و migration تک‌نمونه در Development؛ endpointهای عمومی `/health/live` و `/health/ready` (بدون افشای جزئیات داخلی). راهنمای عملیات: [docs/operations-runbook.fa.md](docs/operations-runbook.fa.md).
 - **دامنه:** CD و Deployment خارج از دامنه است؛ CI برای فازهای آینده نیز قابل استفاده است.
 
 ## معماری و شواهد
 
+- [تحویلی‌های فاز ۱۲ — آمادگی تولید و دموی نهایی](docs/phase12-deliverables.fa.md)، [راهنمای عملیات](docs/operations-runbook.fa.md)، [تصمیم ۰۰۱۵ — آمادگی تولید](docs/adr/0015-phase12-production-readiness.md) و [نمونهٔ درخواست‌های دموی نهایی](docs/requests/phase12-final-demo.http)
 - [تحویلی‌های فاز ۱۱ — آزمون‌های خودکار امنیت و ماتریس مجوز](docs/phase11-deliverables.fa.md)
 - [تحویلی‌های فاز ۱۰ — سخت‌سازی هویت (2FA، Recovery، Audit، غیرفعال‌سازی و چرخهٔ نشست)](docs/phase10-deliverables.fa.md)، [تصمیم ۰۰۱۴ — سخت‌سازی هویت](docs/adr/0014-phase10-identity-hardening.md) و [ماتریس ردیابی فاز ۱۰](docs/phase10-traceability.fa.md)
 - [تحویلی‌های فاز ۰۹ — چرخش Refresh Token و مدیریت نشست](docs/phase09-deliverables.fa.md) و [تصمیم ۰۰۱۳ — چرخش Refresh Token، خانوادهٔ نشست و مدیریت نشست](docs/adr/0013-refresh-token-rotation-and-sessions.md)

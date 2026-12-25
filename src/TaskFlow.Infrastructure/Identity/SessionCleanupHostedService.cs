@@ -15,6 +15,7 @@ public sealed class SessionCleanupHostedService(
     IServiceScopeFactory scopeFactory,
     IOptions<SessionCleanupOptions> options,
     TimeProvider timeProvider,
+    IHostEnvironment environment,
     ILogger<SessionCleanupHostedService> logger) : BackgroundService
 {
     private int _completedRuns;
@@ -41,7 +42,16 @@ public sealed class SessionCleanupHostedService(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Session cleanup run failed; the host keeps running.");
+                if (environment.IsProduction())
+                {
+                    logger.LogError(
+                        "Session cleanup run failed; the host keeps running. ExceptionType={ExceptionType}",
+                        ex.GetType().Name);
+                }
+                else
+                {
+                    logger.LogError(ex, "Session cleanup run failed; the host keeps running.");
+                }
             }
 
             try
