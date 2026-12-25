@@ -1,13 +1,14 @@
 using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.API;
 using TaskFlow.API.Common;
+using TaskFlow.API.Health;
 using TaskFlow.API.Middleware;
 using TaskFlow.Application;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Rbac;
-using TaskFlow.Domain.Audit;
 using TaskFlow.Infrastructure;
 using TaskFlow.Infrastructure.Persistence;
 
@@ -17,6 +18,8 @@ builder.Services
     .AddApi(builder.Configuration)
     .AddApplication()
     .AddInfrastructure(builder.Configuration);
+
+builder.Services.AddTaskFlowHealthChecks();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -85,17 +88,9 @@ if (bootstrapIndex >= 0)
 // authenticator and recovery codes, revokes every session and challenge, and prints a one-time re-enrollment
 // authorization to the operator console. It never issues a token or changes roles, password or active status.
 
-// Audit rows written outside an HTTP request carry the operator's own workstation identity as their trace. Only
-// the local operator name and machine name are used (never a secret); the value is sanitized and truncated to the
-// audit trace-id length so it can never overflow the column.
-static string BuildCliAuditTraceId()
-{
-    var identity = $"{Environment.UserName}@{Environment.MachineName}";
-    var sanitized = new string(identity.Select(character =>
-        char.IsLetterOrDigit(character) || character is '.' or '_' or '-' or '@' ? character : '_').ToArray());
-    var traceId = $"cli:{sanitized}";
-    return traceId.Length <= AuditLog.TraceIdMaxLength ? traceId : traceId[..AuditLog.TraceIdMaxLength];
-}
+// Audit rows written outside an HTTP request carry a random per-run trace id so the rows of one operator
+// invocation can be correlated without recording who ran it or on which machine (no personal data in audit).
+static string BuildCliAuditTraceId() => $"cli:{Guid.NewGuid():N}";
 
 var emergencyIndex = Array.IndexOf(args, "--emergency-recovery-2fa");
 if (emergencyIndex >= 0)
@@ -140,6 +135,18 @@ app.UseMiddleware<AccessStateValidationMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHealthChecks(HealthEndpointPaths.Live, new HealthCheckOptions
+{
+    Predicate = _ => false,
+    AllowCachingResponses = false,
+    ResponseWriter = HealthResponseWriter.WriteAsync,
+}).AllowAnonymous();
+app.MapHealthChecks(HealthEndpointPaths.Ready, new HealthCheckOptions
+{
+    Predicate = registration => registration.Name == HealthCheckNames.DatabaseReadiness,
+    AllowCachingResponses = false,
+    ResponseWriter = HealthResponseWriter.WriteAsync,
+}).AllowAnonymous();
 
 app.Run();
 
