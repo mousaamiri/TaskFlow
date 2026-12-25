@@ -22,10 +22,15 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("TaskFlow")
-            ?? throw new InvalidOperationException("Connection string 'TaskFlow' is not configured.");
-
-        services.AddDbContext<TaskFlowDbContext>(options => options.UseSqlServer(connectionString));
+        // Validation runs at host start (ValidateOnStart) so it sees every configuration source, and again when
+        // the context is built as a defensive guard. A syntactically valid but unreachable server is not rejected.
+        services.AddSingleton<IValidateOptions<ConnectionStringOptions>, ConnectionStringOptionsValidator>();
+        services.AddOptions<ConnectionStringOptions>()
+            .Configure<IConfiguration>((options, config) =>
+                options.TaskFlow = config.GetConnectionString(ConnectionStringGuard.ConnectionStringName))
+            .ValidateOnStart();
+        services.AddDbContext<TaskFlowDbContext>((provider, options) =>
+            options.UseSqlServer(ConnectionStringGuard.Validate(provider.GetRequiredService<IConfiguration>())));
         // Data Protection protects the pending authenticator key at rest. A stable application name keeps the
         // purpose string identical across replicas; a shared persistent key ring is required when more than
         // one replica runs (configure DataProtection:KeysPath to a shared directory).
