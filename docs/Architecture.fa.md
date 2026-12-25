@@ -244,6 +244,29 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 - **نتیجهٔ آزمون‌ها:** ۱۵۴۳ تست موفق (Domain 143، Application 989، API 400، Architecture 11)، بدون شکست/Skip؛ smoke واقعی HTTPS ۱۴/۱۴.
 - جزئیات، ماتریس ردیابی، شواهد شش حوزه و روش اجرا در [تحویلی‌های فاز ۱۱](phase11-deliverables.fa.md).
 
+### وضعیت پیاده‌سازی فاز ۱۲ (آمادگی تولید و دموی نهایی)
+
+- **اعتبارسنجی پیکربندی در startup:** `ConnectionStringGuard` + `ConnectionStringOptionsValidator` با `ValidateOnStart`
+  (و guard دفاعی هنگام ساخت DbContext) نبود/خالی/نامعتبر بودن `ConnectionStrings:TaskFlow` (از جمله `AttachDbFilename`)
+  و گزینه‌های JWT را پیش از پذیرش درخواست متوقف می‌کنند؛ پیام خطا فقط نام کلید را می‌گوید و مقدار را بازتاب نمی‌دهد.
+  اعتبارسنجی نحوی است تا سرور موقتاً غیرقابل‌دسترس با پیکربندی نامعتبر اشتباه نشود.
+- **سلامت:** `GET /health/live` (فقط زنده بودن فرایند، بدون DB) و `GET /health/ready` (وابسته به اتصال DB؛ ۲۰۰/۵۰۳)
+  عمومی و حداقلی (`{"status":"Healthy"|"Unhealthy"}`) با `IHealthCheck` سفارشی (`DatabaseReadinessHealthCheck`،
+  `SELECT 1` با timeout ۵ ثانیه) و بدون بستهٔ NuGet جدید؛ بدون افشای connection string/SQL/سرور/استثنا.
+- **خطا، لاگ و audit:** پاسخ ۵۰۰ در Production عمومی است و `traceId` پاسخ با `TraceId` لاگ/audit منطبق است؛ لاگ
+  درخواست متد، route template، status، duration و traceId را ثبت می‌کند؛ آزمون‌های redaction نشان می‌دهند رمز،
+  توکن، کوکی، کد 2FA/recovery، ایمیل و connection string در لاگ تشخیصی و `AuditLogs` نشت نمی‌کنند و audit از لاگ
+  تشخیصی جداست.
+- **Docker و Compose:** `Dockerfile` موجود (sdk `10.0.405` → aspnet `10.0.16`، کاربر non-root) بدون تغییر؛
+  `compose.yaml` توسعه با پروژهٔ `taskflow-dev`، SQL Server روی `127.0.0.1:14331` با volume پایدار، API روی
+  `127.0.0.1:18080`، DNS سرویس `sqlserver,1433`، `depends_on: service_healthy`، healthcheck و migration
+  کنترل‌شدهٔ تک‌نمونه در Development (`Database__MigrateOnStartup=true`). CI فقط گام اعتبارسنجی `compose.yaml` را
+  افزود؛ CD/Deployment خارج از دامنه است.
+- **عملیات و دمو:** [راهنمای عملیات](operations-runbook.fa.md)، [تصمیم ۰۰۱۵](adr/0015-phase12-production-readiness.md)،
+  [نمونهٔ درخواست‌ها](requests/phase12-final-demo.http) و دموی نهایی HTTPS (۳۰/۳۰) در
+  [تحویلی‌های فاز ۱۲](phase12-deliverables.fa.md).
+- **نتیجهٔ آزمون‌ها:** ۱۵۶۶ تست موفق (Domain 143، Application 989، API 423، Architecture 11)، بدون شکست/Skip.
+
 ## ۹. برنامهٔ اجرا و پذیرش
 
 هر مرحله باید با نمایش قابلیت، مرور کد، توضیح تصمیم و نمایش حداقل یک شکست کنترل‌شده تمام شود. تست هم‌زمان با توسعه آغاز می‌شود، نه در فاز ۱۱.
@@ -268,6 +291,8 @@ Authentication اعتبار هویت را اثبات می‌کند؛ claim گز�
 **وضعیت فاز ۱۰:** پیاده‌سازی شد — TOTP و Recovery Code با Identity، challenge کوتاه‌عمر و یک‌بارمصرف، الزام 2FA برای `Admin`/`SuperAdmin`، Audit فقط‌افزودنی، غیرفعال‌سازی/فعال‌سازی حساب با ابطال همهٔ نشست‌ها/challengeها، بازیابی اضطراری CLI و Cleanup پس‌زمینهٔ نشست‌ها. شاهد منفی: حساب غیرفعال حتی با JWT و refresh معتبر قبلی رد می‌شود. جزئیات در [تحویلی‌های فاز ۱۰](phase10-deliverables.fa.md).
 
 **وضعیت فاز ۱۱:** پیاده‌سازی شد — ماتریس خودکار نقش × عملیات × رابطه (۶۲۴ ردیف)، آزمون‌های HTTP/SQL عدم نشت فهرست و عدم تغییر DB هنگام رد، مرزهای دسترسی (از جمله سقف محلی در برابر قابلیت سراسری) و اصلاح جست‌وجوی نام پروژه. شاهد منفی: Employee روی کار دیگری `403 resource.forbidden` و DB بدون تغییر؛ Viewer محلی با قابلیت سراسری مدیریت هم `403 resource.forbidden`. جزئیات در [تحویلی‌های فاز ۱۱](phase11-deliverables.fa.md).
+
+**وضعیت فاز ۱۲:** پیاده‌سازی شد — اعتبارسنجی پیکربندی در startup، endpointهای سلامت liveness/readiness، Compose توسعهٔ ایزوله با volume پایدار و health check، گیت حداقلی `compose config` در CI، راهنمای عملیات و دموی نهایی HTTPS. شاهد منفی: پیکربندی نامعتبر/ناقص startup را متوقف می‌کند؛ در قطع SQL، `live` سالم (۲۰۰) و `ready` ناموفق (۵۰۳) است و پس از بازیابی به ۲۰۰ برمی‌گردد. جزئیات در [تحویلی‌های فاز ۱۲](phase12-deliverables.fa.md).
 
 **تحویل دقیق فاز ۱:** آدرس repository و تاریخچهٔ معنادار، README قابل اجرای clean checkout، نمودار وابستگی و ERD اولیه، تصویر Swagger و مجموعهٔ درخواست‌های پاک‌سازی‌شده، نتیجهٔ تست‌ها و توضیح یک‌صفحه‌ای مسیر درخواست و وابستگی‌ها. اجرای واقعی ایجاد، دریافت، فهرست، ویرایش و حذف روی schema ساخته‌شده با migration ضروری است.
 
@@ -300,5 +325,7 @@ dotnet run --project src/TaskFlow.API
 `feature/*` از develop و به develop؛ `release/*` از develop به main و بازگردانی به develop؛ `hotfix/*` از main به main و همگام‌سازی با develop و release فعال. تگ SemVer روی main، PR اجباری، CI سبز، ممنوعیت push مستقیم به شاخهٔ محافظت‌شده. CI شامل restore قفل‌شده، build Release، format، آزمون معماری، unit و integration، بررسی dependency و secret، اعتبار migration و ساخت image است. هر تغییر قرارداد باید OpenAPI، تست و README را همراه داشته باشد.
 
 Dockerfile چندمرحله‌ای با SDK برای publish و ASP.NET runtime برای اجرای non-root؛ نسخهٔ image کنترل‌شده، `.dockerignore` محدودکنندهٔ context، بدون کپی اسرار یا فایل محلی. Compose توسعه شامل API، SQL Server با volume پایدار، health check و اجرای کنترل‌شدهٔ migration است. نام میزبان SQL داخل شبکه نام سرویس است نه localhost. readiness به اتصال DB وابسته است؛ liveness فقط زنده بودن فرایند را نشان می‌دهد. پاسخ health عمومی جزئیات داخلی ندهد.
+
+**پیاده‌سازی فاز ۱۲:** endpointهای عمومی `/health/live` و `/health/ready` (بدون افشای جزئیات داخلی)، `compose.yaml` با پروژهٔ `taskflow-dev` و DNS سرویس `sqlserver,1433`، و راهنمای گام‌به‌گام عملیات/rollout/backup/rollback در [operations-runbook.fa.md](operations-runbook.fa.md) مستند شده‌اند.
 
 لاگ ساخت‌یافته با traceId، route template، status و duration؛ شاخص‌های latency، خطای 5xx، شکست ورود، lockout، رد دسترسی و reuse پایش شوند. audit با لاگ تشخیصی متفاوت است: رخدادهای حساس موفق همراه تغییر ذخیره شوند و رخدادهای ردشده بدون اتکا به تراکنش rollback‌شده ثبت شوند. پس از انتشار smoke test، بررسی نرخ خطا و در صورت نقض معیارهای مصوب بازگشت به نسخهٔ سازگار انجام شود.

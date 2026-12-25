@@ -109,9 +109,8 @@ internal sealed class SessionCleanupService(
                 {
                     await transaction.RollbackAsync(CancellationToken.None);
                     logger.LogError(
-                        "Session cleanup failed while removing an expired family: {ExceptionType}: {ExceptionMessage}",
-                        ex.GetType().Name,
-                        ex.Message);
+                        "Session cleanup failed while removing an expired family: {ExceptionType}",
+                        ex.GetType().Name);
                     throw;
                 }
             }

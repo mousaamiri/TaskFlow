@@ -111,6 +111,16 @@ public sealed class Phase10EmergencyRecoveryCliTests(TaskFlowApiFactory factory)
                     .SingleAsync();
                 Assert.StartsWith("cli:", audit.TraceId, StringComparison.Ordinal);
                 Assert.DoesNotContain(authorization, audit.TraceId, StringComparison.Ordinal);
+                // The CLI audit trace is a random per-run id: it must never embed the operator's user or machine name.
+                Assert.Matches("^cli:[0-9a-f]{32}$", audit.TraceId);
+                if (Environment.UserName.Any(character => !Uri.IsHexDigit(character)))
+                {
+                    Assert.DoesNotContain(Environment.UserName, audit.TraceId, StringComparison.OrdinalIgnoreCase);
+                }
+                if (Environment.MachineName.Any(character => !Uri.IsHexDigit(character)))
+                {
+                    Assert.DoesNotContain(Environment.MachineName, audit.TraceId, StringComparison.OrdinalIgnoreCase);
+                }
             }
 
             // 2) Cancel path: an eligible target whose operator answers NO changes nothing.

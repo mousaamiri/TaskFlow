@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Domain.Audit;
@@ -17,6 +18,7 @@ internal sealed class AuditLogWriter(
     IServiceScopeFactory scopeFactory,
     ITraceContext traceContext,
     TimeProvider timeProvider,
+    IHostEnvironment environment,
     ILogger<AuditLogWriter> logger) : IAuditLogWriter
 {
     public void Add(AuditEvent auditEvent)
@@ -44,11 +46,22 @@ internal sealed class AuditLogWriter(
         }
         catch (Exception exception)
         {
-            logger.LogWarning(
-                exception,
-                "Independent audit write failed. Action={Action} ResourceType={ResourceType}",
-                auditEvent.Action,
-                auditEvent.ResourceType);
+            if (environment.IsProduction())
+            {
+                logger.LogWarning(
+                    "Independent audit write failed. Action={Action} ResourceType={ResourceType} ExceptionType={ExceptionType}",
+                    auditEvent.Action,
+                    auditEvent.ResourceType,
+                    exception.GetType().Name);
+            }
+            else
+            {
+                logger.LogWarning(
+                    exception,
+                    "Independent audit write failed. Action={Action} ResourceType={ResourceType}",
+                    auditEvent.Action,
+                    auditEvent.ResourceType);
+            }
             return false;
         }
     }

@@ -34,8 +34,6 @@ internal sealed class EmergencyRecoveryService(
 
     private static readonly TimeSpan RecoveryAuthorizationLifetime = TimeSpan.FromMinutes(30);
 
-    private static string OperatorIdentity => $"{Environment.UserName}@{Environment.MachineName}";
-
     public async Task<EmergencyRecoveryOutcome> ExecuteAsync(
         string? email,
         string? reason,
@@ -77,8 +75,7 @@ internal sealed class EmergencyRecoveryService(
                 await transaction.RollbackAsync(CancellationToken.None);
                 await WriteIndependentFailureAsync(user.Id, cancellationToken);
                 logger.LogWarning(
-                    "Emergency 2FA reset refused: ineligible target. Operator={Operator} TargetUserId={TargetUserId}",
-                    OperatorIdentity,
+                    "Emergency 2FA reset refused: ineligible target. TargetUserId={TargetUserId}",
                     user.Id);
                 return Failure(
                     "emergency.ineligible_target",
@@ -90,8 +87,7 @@ internal sealed class EmergencyRecoveryService(
                 await transaction.RollbackAsync(CancellationToken.None);
                 await WriteIndependentFailureAsync(user.Id, cancellationToken);
                 logger.LogWarning(
-                    "Emergency 2FA reset cancelled by operator. Operator={Operator} TargetUserId={TargetUserId}",
-                    OperatorIdentity,
+                    "Emergency 2FA reset cancelled by operator. TargetUserId={TargetUserId}",
                     user.Id);
                 return Failure("emergency.cancelled", "The emergency recovery was cancelled.");
             }
@@ -157,8 +153,7 @@ internal sealed class EmergencyRecoveryService(
             await transaction.CommitAsync(cancellationToken);
 
             logger.LogInformation(
-                "Emergency 2FA reset completed. Operator={Operator} TargetUserId={TargetUserId}",
-                OperatorIdentity,
+                "Emergency 2FA reset completed. TargetUserId={TargetUserId}",
                 user.Id);
             return new EmergencyRecoveryOutcome(true, rawAuthorization, null, null);
         }
