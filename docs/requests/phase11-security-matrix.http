@@ -1,0 +1,111 @@
+@baseUrl = http://localhost:5025
+
+# Phase 11 — Automated security matrix & authorization evidence.
+# Sanitized: placeholders only. Never commit real tokens, passwords, cookies, secrets or personal data.
+#
+# Prerequisites:
+# 1. The API runs in Development against an isolated, migrated database (never production/shared).
+# 2. Two projects P and Q exist. In P: a ProjectManager, a TeamLeader, Employee A, Employee B, a Viewer,
+#    an inactive member and a non-member. Task A is assigned to Employee A; Task B is assigned to Employee B.
+# 3. Every cookie-based POST (login, refresh, logout) needs "X-CSRF-TOKEN" from GET /api/auth/csrf.
+# 4. Bearer endpoints use "Authorization: Bearer <accessToken>".
+#
+# Read-only SQL inspection (run on the isolated database only; never select hashes, keys or secrets):
+#   SELECT Id, Name, RowVersion FROM Projects WHERE Id IN ('<projectP>','<projectQ>');
+#   SELECT Id, ProjectId, Title, Status, AssigneeId, RowVersion FROM TaskItems WHERE ProjectId = '<projectP>';
+#   SELECT ProjectId, UserId, Responsibility, IsActive, RowVersion FROM ProjectMembers WHERE ProjectId = '<projectP>';
+#   SELECT UserId, PermissionId, GrantedAtUtc, ExpiresAtUtc, RevokedAtUtc FROM UserPermissions ORDER BY GrantedAtUtc DESC;
+#   SELECT Id, ActorId, Action, ResourceType, ResourceId, Outcome, OccurredAtUtc FROM AuditLogs ORDER BY OccurredAtUtc DESC;
+
+@employeeAEmail = employee-a@example.com
+@employeeAPassword = <employee-a-password>
+@employeeBEmail = employee-b@example.com
+@employeeBPassword = <employee-b-password>
+@managerEmail = manager@example.com
+@managerPassword = <manager-password>
+
+@projectP = <project-p-guid>
+@projectQ = <project-q-guid>
+@taskA = <task-a-guid>
+@taskB = <task-b-guid>
+
+@csrfToken = <paste-csrfToken-from-GET-/api/auth/csrf>
+@employeeAToken = <paste-accessToken-for-employee-a>
+@employeeBToken = <paste-accessToken-for-employee-b>
+@managerToken = <paste-accessToken-for-manager>
+@taskAEtag = <paste-etag-from-GET-taskA>
+@taskBEtag = <paste-etag-from-GET-taskB>
+@employeeBMemberEtag = <paste-etag-for-employee-b-from-GET-/api/projects/{{projectP}}/members>
+
+### 1) Anti-forgery token (200 { csrfToken })
+GET {{baseUrl}}/api/auth/csrf
+
+### 2) Employee A login (200 { status: "authenticated", accessToken, ... } or requiresTwoFactor)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "email": "{{employeeAEmail}}", "password": "{{employeeAPassword}}" }
+
+### 3) Anonymous request is 401 with Bearer challenge (no data leaked)
+GET {{baseUrl}}/api/projects
+
+### 4) Employee A project list is membership-scoped (200; totalCount excludes Q)
+GET {{baseUrl}}/api/projects?pageSize=100
+Authorization: Bearer {{employeeAToken}}
+
+### 5) Employee A task list in P returns only tasks assigned to A (200; totalCount matches scope)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks?pageSize=100
+Authorization: Bearer {{employeeAToken}}
+
+### 6) Employee A reads own task detail (200 + ETag)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}
+Authorization: Bearer {{employeeAToken}}
+
+### 7) Employee A transitions own task (204; status changes, assignee unchanged)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskAEtag}}
+
+{ "status": "InProgress" }
+
+### 8) Employee A tries to transition colleague Task B (403 resource.forbidden; DB unchanged)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}/status
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskBEtag}}
+
+{ "status": "InProgress" }
+
+### 9) Employee A tries to edit colleague Task B details (403; title/assignee unchanged)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskBEtag}}
+
+{ "title": "Hacked", "description": null, "dueAtUtc": null }
+
+### 10) Task from Q under parent P is 404 task.not_found (no cross-project access)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/<task-q-guid>
+Authorization: Bearer {{employeeAToken}}
+
+### 11) Manager updates Task B (204; proves the denied operation is otherwise possible)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+If-Match: {{taskBEtag}}
+
+{ "title": "Task B renamed", "description": null, "dueAtUtc": null }
+
+### 11b) Manager changes Employee B's local responsibility in P (204; bumps Employee B's access version)
+PUT {{baseUrl}}/api/projects/{{projectP}}/members/<employee-b-guid>/role
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+If-Match: {{employeeBMemberEtag}}
+
+{ "responsibility": "Viewer" }
+
+### 12) After the step 11b access change, Employee B's old token is 401 auth.unauthorized (re-login/refresh required)
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{employeeBToken}}
