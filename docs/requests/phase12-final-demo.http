@@ -1,0 +1,216 @@
+@baseUrl = https://localhost:7444
+
+# Phase 12 — Production readiness & final demonstration.
+# Sanitized: placeholders only. Never commit real tokens, passwords, cookies, TOTP/recovery codes, secrets or personal data.
+#
+# Prerequisites:
+# 1. The API runs over real HTTPS against an isolated, migrated database (never production/shared).
+#    See README section "دموی نهایی فاز ۱۲" for the Kestrel + dev-certificate command that listens on https://localhost:7444.
+# 2. Four confirmed, active users exist: an Admin (SuperAdmin), a ProjectManager, Employee A and Employee B.
+#    The README demo section has the seeding recipe (register + confirm-email, one-time --bootstrap-superadmin,
+#    role assignment through PUT /api/admin/users/{userId}/roles/{roleId}). Admin/SuperAdmin must enroll 2FA on first login.
+# 3. Every cookie-based POST (login, 2fa/enroll/*, refresh, logout) needs "X-CSRF-TOKEN" from GET /api/auth/csrf
+#    AND the matching anti-forgery cookie "__Secure-tf_csrf" (the Set-Cookie value returned by that same GET).
+#    All such requests below send "Cookie: __Secure-tf_csrf={{csrfCookie}}" (plus __Secure-tf_refresh where relevant).
+# 4. Bearer endpoints use "Authorization: Bearer <accessToken>".
+#
+# Read-only SQL inspection (isolated DB only; never select hashes, keys or secrets):
+#   SELECT Id, ActorId, Action, ResourceType, ResourceId, Outcome, TraceId FROM AuditLogs ORDER BY OccurredAtUtc DESC;
+#   SELECT Id, ProjectId, Title, Status, AssigneeId, RowVersion FROM TaskItems WHERE ProjectId = '<projectP>';
+#   SELECT Id, UserId, ExpiresAtUtc, RevokedAtUtc, RevocationReason FROM RefreshSessions ORDER BY CreatedAtUtc DESC;
+
+@adminEmail = admin@example.com
+@adminPassword = <admin-password>
+@managerEmail = manager@example.com
+@managerPassword = <manager-password>
+@employeeAEmail = employee-a@example.com
+@employeeAPassword = <employee-a-password>
+@employeeBEmail = employee-b@example.com
+@employeeBPassword = <employee-b-password>
+@employeeAId = <employee-a-guid>
+@employeeBId = <employee-b-guid>
+
+@projectP = <project-p-guid>
+@unknownProjectId = <random-guid-that-does-not-exist>
+@taskA = <task-a-guid>
+@taskB = <task-b-guid>
+
+@csrfToken = <paste-csrfToken-from-GET-/api/auth/csrf>
+@csrfCookie = <paste-__Secure-tf_csrf-cookie-value-from-the-same-GET-/api/auth/csrf>
+@challengeToken = <paste-challengeToken-from-admin-login>
+@sharedKey = <paste-sharedKey-from-enroll-begin>
+@totpCode = <totp-code-from-your-authenticator>
+@adminToken = <paste-accessToken>
+@managerToken = <paste-accessToken>
+@employeeAToken = <paste-accessToken>
+@taskAEtag = <paste-etag-from-GET-taskA>
+@taskBEtag = <paste-etag-from-GET-taskB>
+@oldRefreshCookie = <paste-previous-__Secure-tf_refresh-value>
+@refreshCookie = <paste-current-__Secure-tf_refresh-value>
+
+### 1) Liveness — 200 {"status":"Healthy"} (no database, no internals)
+GET {{baseUrl}}/health/live
+
+### 2) Readiness — 200 {"status":"Healthy"} when the database is reachable; 503 {"status":"Unhealthy"} when not
+GET {{baseUrl}}/health/ready
+
+### 3) Anti-forgery token (200 { csrfToken }); copy csrfToken and the __Secure-tf_csrf cookie from Set-Cookie
+GET {{baseUrl}}/api/auth/csrf
+
+### 4) Admin password-only login — 200 requiresEnrollment + challengeToken (NO access token / session)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "email": "{{adminEmail}}", "password": "{{adminPassword}}" }
+
+### 5) Begin mandatory 2FA enrollment — 200 { sharedKey, authenticatorUri }
+POST {{baseUrl}}/api/auth/2fa/enroll/begin
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "challengeToken": "{{challengeToken}}" }
+
+### 6) Confirm enrollment with a TOTP code — 200 { accessToken, recoveryCodes, ... }
+POST {{baseUrl}}/api/auth/2fa/enroll/confirm
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "challengeToken": "{{challengeToken}}", "code": "{{totpCode}}" }
+
+### 7) Admin current user — 200 { userId, userName, isAuthenticated: true, roles: ["SuperAdmin", ...], claims: [...] }
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{adminToken}}
+
+### 8) Manager login (no 2FA required for ProjectManager) — 200 { accessToken, ... }
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "email": "{{managerEmail}}", "password": "{{managerPassword}}" }
+
+### 9) Manager creates project P — 201 + Location (paste the id into projectP)
+POST {{baseUrl}}/api/projects
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+
+{ "name": "Phase 12 Demo Project", "description": null }
+
+### 10a) Manager adds Employee A as local Employee — 201 + Location
+POST {{baseUrl}}/api/projects/{{projectP}}/members
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+
+{ "userId": "{{employeeAId}}", "responsibility": "Employee" }
+
+### 10b) Manager adds Employee B as local Employee — 201 + Location
+POST {{baseUrl}}/api/projects/{{projectP}}/members
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+
+{ "userId": "{{employeeBId}}", "responsibility": "Employee" }
+
+### 11a) Manager creates taskA (assigned to A) — 201 + Location (paste into taskA)
+POST {{baseUrl}}/api/projects/{{projectP}}/tasks
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+
+{ "title": "Demo Task A", "description": null, "assigneeId": "{{employeeAId}}", "dueAtUtc": null }
+
+### 11b) Manager creates taskB (assigned to B) — 201 + Location (paste into taskB)
+POST {{baseUrl}}/api/projects/{{projectP}}/tasks
+Content-Type: application/json
+Authorization: Bearer {{managerToken}}
+
+{ "title": "Demo Task B", "description": null, "assigneeId": "{{employeeBId}}", "dueAtUtc": null }
+
+### 12) Employee A login — 200 { accessToken, ... }
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "email": "{{employeeAEmail}}", "password": "{{employeeAPassword}}" }
+
+### 13) Employee A project list is membership-scoped — 200, totalCount = 1
+GET {{baseUrl}}/api/projects?pageSize=100
+Authorization: Bearer {{employeeAToken}}
+
+### 14) Employee A task list is limited to own task — 200, totalCount = 1
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks?pageSize=100
+Authorization: Bearer {{employeeAToken}}
+
+### 15) Employee A reads own taskA — 200 + ETag header (paste into taskAEtag)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}
+Authorization: Bearer {{employeeAToken}}
+
+### 16) Employee A changes own taskA status — 204 (valid If-Match)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskAEtag}}
+
+{ "status": "InProgress" }
+
+### 17a) Version conflict: reuse the now-stale ETag — 412 task.version_mismatch
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskA}}/status
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskAEtag}}
+
+{ "status": "Done" }
+
+### 17b) Manager reads colleague taskB — 200 + ETag header (paste into taskBEtag; taskB stays Todo)
+GET {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}
+Authorization: Bearer {{managerToken}}
+
+### 18) Employee A tries to change colleague taskB — 403 resource.forbidden (DB unchanged: taskB stays Todo)
+PUT {{baseUrl}}/api/projects/{{projectP}}/tasks/{{taskB}}/status
+Content-Type: application/json
+Authorization: Bearer {{employeeAToken}}
+If-Match: {{taskBEtag}}
+
+{ "status": "InProgress" }
+
+### 19) Anonymous project list — 401
+GET {{baseUrl}}/api/projects
+
+### 20) Unknown project — 404 project.not_found
+GET {{baseUrl}}/api/projects/{{unknownProjectId}}
+Authorization: Bearer {{employeeAToken}}
+
+### 21) Refresh rotation — 200 + new accessToken + rotated __Secure-tf_refresh cookie
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}; __Secure-tf_csrf={{csrfCookie}}
+
+### 22) Reuse the OLD refresh cookie — 401 auth.unauthorized; the whole session family is revoked
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{oldRefreshCookie}}; __Secure-tf_csrf={{csrfCookie}}
+
+### 23) The successor refresh cookie now also fails — 401 (family revoked)
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}; __Secure-tf_csrf={{csrfCookie}}
+
+### 24) Logout current session — 204 (clears the refresh cookie)
+POST {{baseUrl}}/api/auth/logout
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_refresh={{refreshCookie}}; __Secure-tf_csrf={{csrfCookie}}
+
+### 25) Access token issued before logout — 401 auth.unauthorized
+GET {{baseUrl}}/api/me
+Authorization: Bearer {{employeeAToken}}
+
+### 26) Wrong password — 401 auth.denied + traceId; the same traceId appears on the AuditLogs row
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: __Secure-tf_csrf={{csrfCookie}}
+
+{ "email": "{{employeeAEmail}}", "password": "<wrong-password>" }
