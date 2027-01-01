@@ -33,14 +33,6 @@ internal sealed class AccountService(TaskFlowDbContext db, UserManager<Applicati
     public async Task<Result> RegisterAsync(Register request, CancellationToken cancellationToken)
     {
         var user = new ApplicationUser { Id = Guid.NewGuid(), Email = request.Email, UserName = request.Email };
-        foreach (var validator in users.PasswordValidators)
-        {
-            if (!(await validator.ValidateAsync(users, user, request.Password)).Succeeded)
-            {
-                return Invalid;
-            }
-        }
-
         await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
             try
